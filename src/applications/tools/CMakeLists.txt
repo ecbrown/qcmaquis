@@ -152,3 +152,8 @@ if(BUILD_MPS_TRANSFORM)
                              "dmrg_models;${DMRG_APP_LIBRARIES}")
   endif(DMRG_HAS_TwoU1PG)
 endif(BUILD_MPS_TRANSFORM)
+
+if(QCMAQUIS_ENABLE_AIM_WFX)
+  create_tools_target("qcmaquis_aim_export" "qcmaquis_aim_export.cpp"
+                      "dmrg_utils;${DMRG_LIBRARIES}")
+endif(QCMAQUIS_ENABLE_AIM_WFX)

@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 from typing import Any, List, Optional, Tuple, Union
 
 import numpy as np
@@ -251,6 +253,61 @@ class QCMaquis:
             sa1 += w * unpack_1rdm_dense(m1, norb, is_complex=is_rel)
             sa2 += w * unpack_2rdm_dense_chemist(m2, norb, is_relativistic=is_rel)
         return sa1, sa2
+
+    def export_aim_wfx(
+        self,
+        path: str,
+        mol: Optional[Any] = None,
+        mo_coeff: Optional[np.ndarray] = None,
+        *,
+        n_core: int = 0,
+        energy_hartree: Optional[float] = None,
+        title: str = "QCMaquis AIM-WFX-3.0",
+    ):
+        """Export current wavefunction & RDMs to AIM-WFX-3.0 / PGA-WFX-2.0."""
+        from .aim_wfx_exporter import export_pyscf_dmrg_to_wfx, maybe_export_aim_wfx_from_env
+
+        norb = int(self._parameters.get("L"))
+        r1, r2 = self.get_state_averaged_1_and_2rdms(norb)
+        e_val = energy_hartree
+        if e_val is None:
+            e_raw = self._energy[0] if isinstance(self._energy, list) else self._energy
+            e_val = float(np.real(e_raw))
+        if mol is not None and mo_coeff is not None:
+            root_pairs = self.get_root_rdms()
+            sym = str(self._parameters.get("symmetry") or "")
+            is_rel = sym == "u1dg"
+            r1_roots = [unpack_1rdm_dense(a, norb, is_complex=is_rel) for a, _ in root_pairs]
+            r2_roots = [unpack_2rdm_dense_chemist(b, norb, is_relativistic=is_rel) for _, b in root_pairs]
+            return export_pyscf_dmrg_to_wfx(
+                path,
+                mol,
+                mo_coeff,
+                n_core=n_core,
+                n_act=norb,
+                rdm1_act=r1,
+                rdm2_act_chem=r2,
+                root_rdm1_act=r1_roots if len(r1_roots) > 1 else None,
+                root_rdm2_act_chem=r2_roots if len(r2_roots) > 1 else None,
+                energy_hartree=e_val,
+                title=title,
+            )
+        prev = os.environ.get("QCMAQUIS_AIM_EXPORT_DIR")
+        from pathlib import Path
+
+        out_p = Path(path)
+        os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = str(out_p.parent)
+        try:
+            nelec = float(self._parameters.get("nelec") or 0.0)
+            sym = str(self._parameters.get("symmetry") or "su2u1pg")
+            return maybe_export_aim_wfx_from_env(
+                out_p.stem, norb, nelec, e_val, sym, rdm1=r1, rdm2=r2
+            )
+        finally:
+            if prev is None:
+                os.environ.pop("QCMAQUIS_AIM_EXPORT_DIR", None)
+            else:
+                os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = prev
 
     def set_transcorrelation(self):
         """Enable transcorrelation.
@@ -522,6 +579,53 @@ class QCMaquis:
                     self._root_rdms.append((r1, r2))
         else:
             self._energy = self._dmrg.get_energy()
+
+        if os.environ.get("QCMAQUIS_AIM_EXPORT_DIR", "").strip():
+            from .aim_wfx_exporter import maybe_export_aim_wfx_from_env, write_aim_wfx_prebo, cartesian_gto_norm
+
+            sym = str(self._parameters.get("symmetry") or "su2u1pg")
+            tag = str(self._parameters.get_result_path() or "qcmaquis")
+            if sym == "nu1" and "PreBO_OrbitalVector" in self._parameters.get_parameters_dict():
+                orb_vec = [int(x) for x in str(self._parameters.get("PreBO_OrbitalVector")).split()]
+                part_vec = [int(x) for x in str(self._parameters.get("PreBO_ParticleTypeVector")).split()]
+                fb_vec = [int(x) for x in str(self._parameters.get("PreBO_FermionOrBosonVector")).split()]
+                sym_str = str(self._parameters.get("PreBO_SpeciesSymbols") or "")
+                sym_list = [s.strip() for s in sym_str.split(",") if s.strip()]
+                n_s = cartesian_gto_norm(1.0, 0, 0, 0)
+                species_payload = []
+                for s_idx, (np_s, fb_s, no_s) in enumerate(zip(part_vec, fb_vec, orb_vec)):
+                    coords = np.zeros((no_s, 3), dtype=np.float64)
+                    coords[:, 2] = np.arange(no_s, dtype=np.float64) * 100.0
+                    c_mo = np.eye(no_s, dtype=np.float64) * n_s
+                    species_payload.append({
+                        "symbol": sym_list[s_idx] if s_idx < len(sym_list) else ("e-" if s_idx == 0 else f"sp_{s_idx}"),
+                        "mass_me": 1.0 if s_idx == 0 else 1836.15267343,
+                        "charge": -1.0 if s_idx == 0 else 1.0,
+                        "spin": 0.5 if fb_s else 1.0,
+                        "statistics": "FERMION" if fb_s else "BOSON",
+                        "n_particles": float(np_s),
+                        "coords_bohr": coords,
+                        "lxyz": np.zeros((no_s, 3), dtype=np.int32),
+                        "exponents": np.ones(no_s, dtype=np.float64),
+                        "rdm1": np.eye(no_s, dtype=np.float64) * (float(np_s) / max(1, no_s)),
+                        "mo_prim_coeffs": c_mo,
+                    })
+                safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in tag).strip("_") or "qcmaquis_prebo"
+                write_aim_wfx_prebo(Path(os.environ["QCMAQUIS_AIM_EXPORT_DIR"]) / f"{safe}.wfx", species=species_payload)
+            else:
+                r1_exp = r2_exp = None
+                if self._parameters.get("MEASURE[1rdm]") or self._parameters.get("MEASURE[2rdm]"):
+                    r1_exp, r2_exp = self.get_state_averaged_1_and_2rdms(n_orbitals)
+                e_val = self._energy[0] if isinstance(self._energy, list) else self._energy
+                maybe_export_aim_wfx_from_env(
+                    tag,
+                    n_orbitals,
+                    float(n_electrons),
+                    float(np.real(e_val)),
+                    sym,
+                    rdm1=r1_exp,
+                    rdm2=r2_exp,
+                )
 
     def evolve(self, t_step = 1, n_steps = 25, t_units = "fs", bond_dimension=20):
         """Evolve.

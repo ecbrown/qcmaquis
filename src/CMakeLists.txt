@@ -143,6 +143,13 @@ set(BENCHMARKS_DIR
     CACHE PATH "Location of benchmarks directory.")
 option(QCMAQUIS_TESTS "Build and run tests" OFF)
 
+# Standalone AIM Wavefunction Exporter
+option(QCMAQUIS_ENABLE_AIM_WFX
+       "Enable standalone AIM-WFX-3.0 / PGA-WFX-2.0 wavefunction exporter" ON)
+if(QCMAQUIS_ENABLE_AIM_WFX)
+  add_definitions(-DQCMAQUIS_ENABLE_AIM_WFX)
+endif()
+
 # OpenMOLCAS interface
 option(BUILD_OPENMOLCAS_INTERFACE "Build OpenMOLCAS interface" OFF)
 if(BUILD_OPENMOLCAS_INTERFACE)

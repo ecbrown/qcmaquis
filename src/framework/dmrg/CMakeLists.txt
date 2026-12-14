@@ -51,6 +51,11 @@ get_symm_files(
 # DMRG_MODELS_SOURCES "models/ll/ll_models.cpp") endif(ENABLE_LL_MODELS)
 
 # *** Libraries
+set(DMRG_UTILS_EXTRA_SOURCES)
+if(QCMAQUIS_ENABLE_AIM_WFX)
+  list(APPEND DMRG_UTILS_EXTRA_SOURCES utils/aim_wfx_export.cpp)
+endif()
+
 add_library(dmrg_utils STATIC
   block_matrix/symmetry/su2_wrapper.cpp
   block_matrix/symmetry.cpp
@@ -66,7 +71,8 @@ add_library(dmrg_utils STATIC
   utils/proc_statm.cpp
   utils/proc_status.cpp
   utils/BaseParameters.cpp
-  utils/results_collector.cpp)
+  utils/results_collector.cpp
+  ${DMRG_UTILS_EXTRA_SOURCES})
 add_library(dmrg_models STATIC ${DMRG_MODELS_SOURCES})
 # target_link_libraries(dmrg_models Eigen3::Eigen)
 

@@ -14,6 +14,10 @@
 #include "dmrg/sim/interface_sim.h"
 #include "dmrg/utils/DmrgParameters.h"
 #include "dmrg/models/measurements/chementropy.h"
+#include "dmrg/models/MolecularHamiltonians/sa_gasscf_driver.hpp"
+#ifdef QCMAQUIS_ENABLE_AIM_WFX
+#include "dmrg/utils/aim_wfx_export.hpp"
+#endif
 
 namespace maquis {
 #if defined(HAVE_SU2U1PG)
@@ -161,6 +165,149 @@ int DMRGInterface<ScalarType, HamiltonianType>::get_last_sweep() {
 template <typename ScalarType, Hamiltonian HamiltonianType>
 void DMRGInterface<ScalarType, HamiltonianType>::measure() {
   measurements_ = impl_->sim->measure_out();
+#ifdef QCMAQUIS_ENABLE_AIM_WFX
+  if (const char* exp_dir = std::getenv("QCMAQUIS_AIM_EXPORT_DIR")) {
+    if (*exp_dir && parms.is_set("L")) {
+      const int n_orb = parms["L"].template as<int>();
+      double n_elec = 0.0;
+      if (parms.is_set("nelec")) {
+        n_elec = parms["nelec"].template as<double>();
+      } else if (parms.is_set("u1_total_charge1") &&
+                 parms.is_set("u1_total_charge2")) {
+        n_elec = parms["u1_total_charge1"].template as<double>() +
+                 parms["u1_total_charge2"].template as<double>();
+      }
+      const std::string sym =
+          parms.is_set("symmetry") ? parms["symmetry"].str() : "su2u1pg";
+      const bool is_rel = (sym == "u1dg");
+      auto to_re = [](const ScalarType& v) -> double {
+        if constexpr (std::is_same_v<ScalarType, std::complex<double>> ||
+                      std::is_same_v<ScalarType, std::complex<float>>) {
+          return static_cast<double>(std::real(v));
+        } else {
+          return static_cast<double>(v);
+        }
+      };
+      auto to_im = [](const ScalarType& v) -> double {
+        if constexpr (std::is_same_v<ScalarType, std::complex<double>> ||
+                      std::is_same_v<ScalarType, std::complex<float>>) {
+          return static_cast<double>(std::imag(v));
+        } else {
+          return 0.0;
+        }
+      };
+      std::vector<double> r1_re, r1_im, r2_re, r2_im;
+      auto it1 = measurements_.find("oneptdm");
+      if (it1 != measurements_.end()) {
+        auto d1 = maquis::gas::unpack_1rdm_dense<ScalarType>(n_orb, it1->second);
+        r1_re.resize(d1.size());
+        r1_im.resize(d1.size());
+        for (std::size_t k = 0; k < d1.size(); ++k) {
+          r1_re[k] = to_re(d1[k]);
+          r1_im[k] = to_im(d1[k]);
+        }
+      }
+      auto it2 = measurements_.find("twoptdm");
+      if (it2 != measurements_.end()) {
+        auto d2 = maquis::gas::unpack_2rdm_dense_chemist<ScalarType>(
+            n_orb, it2->second, is_rel
+        );
+        r2_re.resize(d2.size());
+        r2_im.resize(d2.size());
+        for (std::size_t k = 0; k < d2.size(); ++k) {
+          r2_re[k] = to_re(d2[k]);
+          r2_im[k] = to_im(d2[k]);
+        }
+      }
+      const std::string tag =
+          parms.is_set("resultfile") ? parms["resultfile"].str() : "qcmaquis";
+      if (sym == "nu1" && parms.is_set("PreBO_ParticleTypeVector") &&
+          parms.is_set("PreBO_OrbitalVector")) {
+        const auto pcfg = maquis::gas::parse_prebo_gas_config(parms);
+        maquis::aim_export::AimPreBOWavefunction wp;
+        wp.title = "QCMaquis PreBO-SA-GASSCF " + tag;
+        const double n_s = maquis::aim_export::cartesian_gto_norm(1.0, 0, 0, 0);
+        const int32_t ne_orb =
+            pcfg.species_meta.empty()
+                ? 0
+                : static_cast<int32_t>(pcfg.species_meta[0].n_orbitals);
+        auto it_ea = measurements_.find("ea_twoptdm");
+        for (int s = 0; s < pcfg.n_species; ++s) {
+          const auto& meta = pcfg.species_meta[s];
+          maquis::aim_export::AimPreBOSpecies sp;
+          sp.symbol = meta.symbol;
+          sp.mass_me = meta.mass_me;
+          sp.charge = meta.charge;
+          sp.spin = meta.spin;
+          sp.statistics = meta.is_fermion ? "FERMION" : "BOSON";
+          sp.n_particles = static_cast<double>(meta.n_particles);
+          sp.n_prims = static_cast<int32_t>(meta.n_orbitals);
+          sp.coords_bohr.assign(static_cast<std::size_t>(sp.n_prims) * 3u, 0.0);
+          sp.lxyz.assign(static_cast<std::size_t>(sp.n_prims) * 3u, 0);
+          sp.exponents.assign(static_cast<std::size_t>(sp.n_prims), 1.0);
+          sp.mo_prim_coeffs.assign(
+              static_cast<std::size_t>(sp.n_prims) * sp.n_prims, 0.0
+          );
+          for (int32_t i = 0; i < sp.n_prims; ++i) {
+            sp.coords_bohr[3 * i + 2] = static_cast<double>(i) * 100.0;
+            sp.mo_prim_coeffs[static_cast<std::size_t>(i) * sp.n_prims + i] = n_s;
+          }
+          if (it1 != measurements_.end()) {
+            sp.rdm1.assign(
+                static_cast<std::size_t>(sp.n_prims) * sp.n_prims, 0.0
+            );
+            const auto& lbls = it1->second.first;
+            const auto& vals = it1->second.second;
+            for (std::size_t k = 0; k < lbls.size(); ++k) {
+              if (lbls[k].size() >= 3 && lbls[k][0] == s) {
+                const int p = lbls[k][1];
+                const int q = lbls[k][2];
+                if (p >= 0 && p < sp.n_prims && q >= 0 && q < sp.n_prims) {
+                  const double v = to_re(vals[k]);
+                  sp.rdm1[static_cast<std::size_t>(p) * sp.n_prims + q] = v;
+                  sp.rdm1[static_cast<std::size_t>(q) * sp.n_prims + p] = v;
+                }
+              }
+            }
+          }
+          if (s > 0 && it_ea != measurements_.end() && ne_orb > 0 &&
+              sp.n_prims > 0) {
+            sp.ea_n_e_orb = ne_orb;
+            sp.ea_n_sp_orb = sp.n_prims;
+            const std::size_t ne2 =
+                static_cast<std::size_t>(ne_orb) * ne_orb;
+            const std::size_t na2 =
+                static_cast<std::size_t>(sp.n_prims) * sp.n_prims;
+            sp.ea_2rdm.assign(ne2 * na2, 0.0);
+            const auto& lbls = it_ea->second.first;
+            const auto& vals = it_ea->second.second;
+            for (std::size_t k = 0; k < lbls.size(); ++k) {
+              if (lbls[k].size() >= 6 && lbls[k][0] == 0 && lbls[k][1] == s) {
+                const int p = lbls[k][2], q = lbls[k][3];
+                const int r = lbls[k][4], u = lbls[k][5];
+                if (p >= 0 && p < ne_orb && q >= 0 && q < ne_orb &&
+                    r >= 0 && r < sp.n_prims && u >= 0 && u < sp.n_prims) {
+                  sp.ea_2rdm[(((static_cast<std::size_t>(p) * ne_orb + q) *
+                               sp.n_prims +
+                               r) *
+                              sp.n_prims) +
+                             u] = to_re(vals[k]);
+                }
+              }
+            }
+          }
+          wp.species.push_back(std::move(sp));
+        }
+        maquis::aim_export::maybe_export_prebo_aim_wfx_from_env(tag, wp);
+      } else {
+        maquis::aim_export::maybe_export_aim_wfx_from_env(
+            tag, n_orb, n_elec, to_re(this->energy()), sym, r1_re, r1_im,
+            r2_re, r2_im
+        );
+      }
+    }
+  }
+#endif
 }
 
 // #ifdef TRANSCORR_INTEGRALSC
