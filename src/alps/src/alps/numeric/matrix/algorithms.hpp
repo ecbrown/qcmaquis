@@ -116,7 +116,7 @@ Matrix identity_matrix(typename Matrix::size_type size) {
 
 template <class Matrix>
 Matrix inverse(Matrix M) {
-  std::vector<long int> ipiv(num_rows(M));
+  std::vector<fortran_int_t> ipiv(num_rows(M));
 
   int info = boost::numeric::bindings::lapack::getrf(M, ipiv);
   if (info != 0) throw std::runtime_error("Error in GETRF !");

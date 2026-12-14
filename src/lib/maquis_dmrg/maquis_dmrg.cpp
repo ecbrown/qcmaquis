@@ -224,7 +224,6 @@ void DMRGInterface<ScalarType, HamiltonianType>::measure() {
       }
       const std::string tag =
           parms.is_set("resultfile") ? parms["resultfile"].str() : "qcmaquis";
-<<<<<<< HEAD
       if (sym == "nu1" && parms.is_set("PreBO_ParticleTypeVector") &&
           parms.is_set("PreBO_OrbitalVector")) {
         const auto pcfg = maquis::gas::parse_prebo_gas_config(parms);
