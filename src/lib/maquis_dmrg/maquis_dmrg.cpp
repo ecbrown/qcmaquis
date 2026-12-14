@@ -18,6 +18,9 @@
 #ifdef QCMAQUIS_ENABLE_AIM_WFX
 #include "dmrg/utils/aim_wfx_export.hpp"
 #endif
+#ifdef QCMAQUIS_ENABLE_AIM_H5
+#include "dmrg/utils/aim_h5_export.hpp"
+#endif
 
 namespace maquis {
 #if defined(HAVE_SU2U1PG)
@@ -221,6 +224,7 @@ void DMRGInterface<ScalarType, HamiltonianType>::measure() {
       }
       const std::string tag =
           parms.is_set("resultfile") ? parms["resultfile"].str() : "qcmaquis";
+<<<<<<< HEAD
       if (sym == "nu1" && parms.is_set("PreBO_ParticleTypeVector") &&
           parms.is_set("PreBO_OrbitalVector")) {
         const auto pcfg = maquis::gas::parse_prebo_gas_config(parms);
@@ -299,11 +303,20 @@ void DMRGInterface<ScalarType, HamiltonianType>::measure() {
           wp.species.push_back(std::move(sp));
         }
         maquis::aim_export::maybe_export_prebo_aim_wfx_from_env(tag, wp);
+#ifdef QCMAQUIS_ENABLE_AIM_H5
+        maquis::aim_export::maybe_export_prebo_aim_h5_from_env(tag, wp);
+#endif
       } else {
         maquis::aim_export::maybe_export_aim_wfx_from_env(
             tag, n_orb, n_elec, to_re(this->energy()), sym, r1_re, r1_im,
             r2_re, r2_im
         );
+#ifdef QCMAQUIS_ENABLE_AIM_H5
+        maquis::aim_export::maybe_export_aim_h5_from_env(
+            tag, n_orb, n_elec, to_re(this->energy()), sym, r1_re, r1_im,
+            r2_re, r2_im
+        );
+#endif
       }
     }
   }

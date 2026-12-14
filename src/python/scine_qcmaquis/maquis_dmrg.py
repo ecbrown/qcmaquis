@@ -309,6 +309,61 @@ class QCMaquis:
             else:
                 os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = prev
 
+    def export_aim_h5(
+        self,
+        path: str,
+        mol: Optional[Any] = None,
+        mo_coeff: Optional[np.ndarray] = None,
+        *,
+        n_core: int = 0,
+        energy_hartree: Optional[float] = None,
+        title: str = "QCMaquis AIM HDF5",
+    ):
+        """Export current wavefunction & RDMs to 14-group V110 AIM HDF5."""
+        from .aim_h5_exporter import export_pyscf_dmrg_to_aimh5, maybe_export_aim_h5_from_env
+
+        norb = int(self._parameters.get("L"))
+        r1, r2 = self.get_state_averaged_1_and_2rdms(norb)
+        e_val = energy_hartree
+        if e_val is None:
+            e_raw = self._energy[0] if isinstance(self._energy, list) else self._energy
+            e_val = float(np.real(e_raw))
+        if mol is not None and mo_coeff is not None:
+            root_pairs = self.get_root_rdms()
+            sym = str(self._parameters.get("symmetry") or "")
+            is_rel = sym == "u1dg"
+            r1_roots = [unpack_1rdm_dense(a, norb, is_complex=is_rel) for a, _ in root_pairs]
+            r2_roots = [unpack_2rdm_dense_chemist(b, norb, is_relativistic=is_rel) for _, b in root_pairs]
+            return export_pyscf_dmrg_to_aimh5(
+                path,
+                mol,
+                mo_coeff,
+                n_core=n_core,
+                n_act=norb,
+                rdm1_act=r1,
+                rdm2_act_chem=r2,
+                root_rdm1_act=r1_roots if len(r1_roots) > 1 else None,
+                root_rdm2_act_chem=r2_roots if len(r2_roots) > 1 else None,
+                energy_hartree=e_val,
+                title=title,
+            )
+        prev = os.environ.get("QCMAQUIS_AIM_EXPORT_DIR")
+        from pathlib import Path
+
+        out_p = Path(path)
+        os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = str(out_p.parent)
+        try:
+            nelec = float(self._parameters.get("nelec") or 0.0)
+            sym = str(self._parameters.get("symmetry") or "su2u1pg")
+            return maybe_export_aim_h5_from_env(
+                out_p.stem, norb, nelec, e_val, sym, rdm1=r1, rdm2=r2
+            )
+        finally:
+            if prev is None:
+                os.environ.pop("QCMAQUIS_AIM_EXPORT_DIR", None)
+            else:
+                os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = prev
+
     def set_transcorrelation(self):
         """Enable transcorrelation.
 
@@ -581,7 +636,12 @@ class QCMaquis:
             self._energy = self._dmrg.get_energy()
 
         if os.environ.get("QCMAQUIS_AIM_EXPORT_DIR", "").strip():
-            from .aim_wfx_exporter import maybe_export_aim_wfx_from_env, write_aim_wfx_prebo, cartesian_gto_norm
+            from .aim_h5_exporter import maybe_export_aim_h5_from_env, write_aim_h5_prebo
+            from .aim_wfx_exporter import (
+                cartesian_gto_norm,
+                maybe_export_aim_wfx_from_env,
+                write_aim_wfx_prebo,
+            )
 
             sym = str(self._parameters.get("symmetry") or "su2u1pg")
             tag = str(self._parameters.get_result_path() or "qcmaquis")
@@ -611,13 +671,24 @@ class QCMaquis:
                         "mo_prim_coeffs": c_mo,
                     })
                 safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in tag).strip("_") or "qcmaquis_prebo"
-                write_aim_wfx_prebo(Path(os.environ["QCMAQUIS_AIM_EXPORT_DIR"]) / f"{safe}.wfx", species=species_payload)
+                exp_dir = Path(os.environ["QCMAQUIS_AIM_EXPORT_DIR"])
+                write_aim_wfx_prebo(exp_dir / f"{safe}.wfx", species=species_payload)
+                write_aim_h5_prebo(exp_dir / f"{safe}.h5", species=species_payload)
             else:
                 r1_exp = r2_exp = None
                 if self._parameters.get("MEASURE[1rdm]") or self._parameters.get("MEASURE[2rdm]"):
                     r1_exp, r2_exp = self.get_state_averaged_1_and_2rdms(n_orbitals)
                 e_val = self._energy[0] if isinstance(self._energy, list) else self._energy
                 maybe_export_aim_wfx_from_env(
+                    tag,
+                    n_orbitals,
+                    float(n_electrons),
+                    float(np.real(e_val)),
+                    sym,
+                    rdm1=r1_exp,
+                    rdm2=r2_exp,
+                )
+                maybe_export_aim_h5_from_env(
                     tag,
                     n_orbitals,
                     float(n_electrons),

@@ -1,7 +1,8 @@
 from .maquis_dmrg import QCMaquis
 from . import aim_wfx_exporter
+from . import aim_h5_exporter
 
-__all__ = ["QCMaquis", "aim_wfx_exporter"]
+__all__ = ["QCMaquis", "aim_wfx_exporter", "aim_h5_exporter"]
 
 # Module-level __getattr__ for lazy loading (Python 3.7+)
 def __getattr__(name):

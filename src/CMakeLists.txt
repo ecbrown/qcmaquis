@@ -150,6 +150,14 @@ if(QCMAQUIS_ENABLE_AIM_WFX)
   add_definitions(-DQCMAQUIS_ENABLE_AIM_WFX)
 endif()
 
+# Canonical 14-group AIM HDF5 (aimh5 v1.0.0, libver V110) Exporter
+option(QCMAQUIS_ENABLE_AIM_H5
+       "Enable canonical 14-group AIM HDF5 (.h5 / .aimh5) wavefunction exporter"
+       ON)
+if(QCMAQUIS_ENABLE_AIM_H5)
+  add_definitions(-DQCMAQUIS_ENABLE_AIM_H5)
+endif()
+
 # OpenMOLCAS interface
 option(BUILD_OPENMOLCAS_INTERFACE "Build OpenMOLCAS interface" OFF)
 if(BUILD_OPENMOLCAS_INTERFACE)

@@ -55,6 +55,12 @@ set(DMRG_UTILS_EXTRA_SOURCES)
 if(QCMAQUIS_ENABLE_AIM_WFX)
   list(APPEND DMRG_UTILS_EXTRA_SOURCES utils/aim_wfx_export.cpp)
 endif()
+if(QCMAQUIS_ENABLE_AIM_H5)
+  list(APPEND DMRG_UTILS_EXTRA_SOURCES
+       utils/aim_qcmaquis_h5.c utils/aim_h5_export.cpp)
+  set_source_files_properties(utils/aim_qcmaquis_h5.c
+                              PROPERTIES COMPILE_FLAGS "-std=c17")
+endif()
 
 add_library(dmrg_utils STATIC
   block_matrix/symmetry/su2_wrapper.cpp
