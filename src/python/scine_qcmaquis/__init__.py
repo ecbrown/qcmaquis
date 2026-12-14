@@ -1,8 +1,17 @@
 from .maquis_dmrg import QCMaquis
 from . import aim_wfx_exporter
 from . import aim_h5_exporter
+from . import aim_direct_bridge
+from .aim_direct_bridge import DirectAimBridge, is_direct_bridge_available
 
-__all__ = ["QCMaquis", "aim_wfx_exporter", "aim_h5_exporter"]
+__all__ = [
+    "QCMaquis",
+    "aim_wfx_exporter",
+    "aim_h5_exporter",
+    "aim_direct_bridge",
+    "DirectAimBridge",
+    "is_direct_bridge_available",
+]
 
 # Module-level __getattr__ for lazy loading (Python 3.7+)
 def __getattr__(name):

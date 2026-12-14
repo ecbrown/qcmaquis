@@ -158,6 +158,13 @@ if(QCMAQUIS_ENABLE_AIM_H5)
   add_definitions(-DQCMAQUIS_ENABLE_AIM_H5)
 endif()
 
+# Optional direct libaim 0.0.1 C17 bridge (OFF by default)
+option(QCMAQUIS_ENABLE_AIM_DIRECT
+       "Enable optional direct libaim 0.0.1 C17 bridge" OFF)
+if(QCMAQUIS_ENABLE_AIM_DIRECT)
+  add_definitions(-DQCMAQUIS_ENABLE_AIM_DIRECT)
+endif()
+
 # OpenMOLCAS interface
 option(BUILD_OPENMOLCAS_INTERFACE "Build OpenMOLCAS interface" OFF)
 if(BUILD_OPENMOLCAS_INTERFACE)
@@ -584,6 +591,9 @@ if(ENABLE_COLLECTOR)
 endif(ENABLE_COLLECTOR)
 
 # *** Libraries / Utilities
+if(QCMAQUIS_ENABLE_AIM_DIRECT)
+  add_subdirectory(aim)
+endif()
 add_subdirectory(framework/dmrg)
 
 # ================
