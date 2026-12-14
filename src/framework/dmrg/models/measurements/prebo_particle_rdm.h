@@ -162,6 +162,102 @@ class PreBOParticleRDM : public measurement<Matrix, NU1_template<N>> {
   tag_vec identities, fillings;
   std::shared_ptr<prebo::TermGenerator<Matrix, N>> ptr_term_generator;
 };
+
+/**
+ * @class PreBOParticleTwoRDM
+ * @brief Evaluates intra-species 2-RDMs (nt_a == nt_b) and inter-species pair
+ *        2-RDMs Gamma^{e alpha}_{pq,rs} (nt_a = 0, nt_b > 0) for PreBO-DMRG-SA-GASSCF.
+ */
+template <class Matrix, int N>
+class PreBOParticleTwoRDM : public measurement<Matrix, NU1_template<N>> {
+ public:
+  using NU1 = NU1_template<N>;
+  using tag_type =
+      typename generate_mpo::OperatorTagTerm<Matrix, NU1>::tag_type;
+  using tag_vec = std::vector<tag_type>;
+  using base = measurement<Matrix, NU1>;
+
+  PreBOParticleTwoRDM(
+      BaseParameters& parms_, Lattice const& lat_, const tag_vec& identities_,
+      const tag_vec& fillings_,
+      std::shared_ptr<prebo::TermGenerator<Matrix, N>> ptr_term_generator_,
+      bool inter_species_only_ = false,
+      std::string meas_name_ = "twoptdm"
+  )
+      : base(std::move(meas_name_)),
+        parms(parms_),
+        lat(lat_),
+        identities(identities_),
+        fillings(fillings_),
+        ptr_term_generator(ptr_term_generator_),
+        inter_species_only(inter_species_only_) {}
+
+  ~PreBOParticleTwoRDM() = default;
+
+  void evaluate(
+      MPS<Matrix, NU1> const& ket_mps,
+      boost::optional<reduced_mps<Matrix, NU1> const&> rmps = boost::none
+  ) override {
+    this->vector_results.clear();
+    this->labels.clear();
+    this->labels_num.clear();
+
+    auto vec_orbitals = lat.template get_prop<std::vector<int>>("vec_orbitals");
+    const int n_sp = static_cast<int>(vec_orbitals.size());
+    std::vector<typename MPS<Matrix, NU1>::scalar_type> dct;
+    std::vector<std::vector<Lattice::pos_t>> num_labels;
+
+    for (int nt_a = 0; nt_a < n_sp; ++nt_a) {
+      const int n_a = vec_orbitals.at(nt_a);
+      for (int nt_b = nt_a; nt_b < n_sp; ++nt_b) {
+        if (inter_species_only && (nt_a != 0 || nt_b == 0)) continue;
+        const int n_b = vec_orbitals.at(nt_b);
+        for (int p = 0; p < n_a; ++p) {
+          for (int q = 0; q < n_a; ++q) {
+            for (int r = 0; r < n_b; ++r) {
+              for (int s = 0; s < n_b; ++s) {
+                auto terms =
+                    ptr_term_generator->generate_terms2RDM(nt_a, p, q, nt_b, r, s);
+                generate_mpo::TaggedMPOMaker<Matrix, NU1> mpom(
+                    lat, identities, fillings,
+                    ptr_term_generator->getTagHandler(), terms
+                );
+                MPO<Matrix, NU1> mpo = mpom.create_mpo();
+                const auto val = maquis::real(expval(ket_mps, mpo));
+                num_labels.push_back(
+                    {static_cast<Lattice::pos_t>(nt_a),
+                     static_cast<Lattice::pos_t>(nt_b),
+                     static_cast<Lattice::pos_t>(p),
+                     static_cast<Lattice::pos_t>(q),
+                     static_cast<Lattice::pos_t>(r),
+                     static_cast<Lattice::pos_t>(s)}
+                );
+                dct.push_back(val);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    std::vector<std::string> lbt = label_strings(num_labels);
+    this->vector_results = std::move(dct);
+    this->labels = std::move(lbt);
+    this->labels_num = std::move(num_labels);
+  }
+
+ protected:
+  measurement<Matrix, NU1>* do_clone() const override {
+    return new PreBOParticleTwoRDM(*this);
+  }
+
+ private:
+  BaseParameters& parms;
+  const Lattice& lat;
+  tag_vec identities, fillings;
+  std::shared_ptr<prebo::TermGenerator<Matrix, N>> ptr_term_generator;
+  bool inter_species_only = false;
+};
 }  // namespace measurements
 
 #endif  // DMRG_PREBO

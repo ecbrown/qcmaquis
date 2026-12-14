@@ -405,6 +405,128 @@ class ParametersWrapper:
         """
         self.set("MEASURE[ChemEntropy]", True)
 
+    def set_gas_subspaces(
+        self,
+        gas_spaces: Any,
+        gas_min: Any,
+        gas_max: Any,
+        gas_mode: str = "subspace",
+        inter_gas_rotations: bool = True,
+    ):
+        """Configure N_GAS = 1..8 Generalized Active Space occupation bounds."""
+        spaces = [int(x) for x in gas_spaces]
+        gmin = [int(x) for x in gas_min]
+        gmax = [int(x) for x in gas_max]
+        n_gas = len(spaces)
+        if n_gas < 1 or n_gas > 8:
+            raise ValueError(f"N_GAS must be in [1, 8], got {n_gas}")
+        if len(gmin) != n_gas or len(gmax) != n_gas:
+            raise ValueError("gas_min and gas_max lengths must match gas_spaces")
+        if gas_mode not in ("subspace", "cumulative"):
+            raise ValueError(f"Unsupported gas_mode: {gas_mode}")
+        for idx, (ns, lo, hi) in enumerate(zip(spaces, gmin, gmax)):
+            if ns <= 0:
+                raise ValueError(f"GAS subspace {idx} must have >= 1 orbital")
+            if lo < 0 or hi < lo:
+                raise ValueError(f"Invalid bounds ({lo}, {hi}) in GAS subspace {idx}")
+        self.set("n_gas", n_gas)
+        self.set("gas_spaces", ",".join(str(x) for x in spaces))
+        self.set("gas_min", ",".join(str(x) for x in gmin))
+        self.set("gas_max", ",".join(str(x) for x in gmax))
+        self.set("gas_mode", gas_mode)
+        self.set("gas_inter_rotations", bool(inter_gas_rotations))
+
+    def set_state_average(self, n_states: int, weights: Any = None):
+        """Configure state-averaged multi-root optimization."""
+        n_st = int(n_states)
+        if n_st < 1:
+            raise ValueError("n_states must be >= 1")
+        if weights is None:
+            w = [1.0 / n_st] * n_st
+        else:
+            w = [float(x) for x in weights]
+            if len(w) != n_st:
+                raise ValueError("weights length must equal n_states")
+            wsum = sum(w)
+            if wsum <= 0.0:
+                raise ValueError("Sum of state-average weights must be > 0")
+            w = [x / wsum for x in w]
+        self.set("sa_nstates", n_st)
+        self.set("sa_weights", ",".join(f"{x:.16g}" for x in w))
+
+    def set_prebo_species(
+        self,
+        particles: Any,
+        fermion_or_boson: Any,
+        orbitals: Any,
+        initial_state: Any,
+        symbols: Any = None,
+    ):
+        """Configure PreBO multicomponent species vectors (e-, H+, D+, T+, e+, mu-)."""
+        p_vec = [int(x) for x in particles]
+        fb_vec = [int(x) for x in fermion_or_boson]
+        orb_vec = [int(x) for x in orbitals]
+        ini_vec = [int(x) for x in initial_state]
+        if not (len(p_vec) == len(fb_vec) == len(orb_vec) >= 1):
+            raise ValueError("PreBO species vectors must share identical non-empty length")
+        self.set("MODEL", "PreBO")
+        self.set("symmetry", "nu1")
+        self.set("PreBO_ParticleTypeVector", " ".join(str(x) for x in p_vec))
+        self.set("PreBO_FermionOrBosonVector", " ".join(str(x) for x in fb_vec))
+        self.set("PreBO_OrbitalVector", " ".join(str(x) for x in orb_vec))
+        self.set("PreBO_InitialStateVector", " ".join(str(x) for x in ini_vec))
+        if symbols is not None:
+            sym_list = [str(s).strip() for s in symbols]
+            if len(sym_list) != len(p_vec):
+                raise ValueError("PreBO_SpeciesSymbols length must match species count")
+            self.set("PreBO_SpeciesSymbols", ",".join(sym_list))
+
+    def set_prebo_gas_subspaces(
+        self,
+        species_gas_spaces: Any,
+        species_gas_min: Any,
+        species_gas_max: Any,
+        *,
+        gas_mode: str = "subspace",
+        inter_gas_rotations: bool = True,
+    ):
+        """Configure per-species N_GAS = 1..8 GAS constraints for PreBO-DMRG-SA-GASSCF."""
+        n_sp = len(species_gas_spaces)
+        if not (n_sp == len(species_gas_min) == len(species_gas_max) >= 1):
+            raise ValueError("Per-species GAS lists must share identical non-empty length")
+        if gas_mode not in ("subspace", "cumulative"):
+            raise ValueError(f"Unsupported PreBO_GAS_mode: {gas_mode}")
+        ngas_list = []
+        sp_strs = []
+        min_strs = []
+        max_strs = []
+        for s_idx, (sp_s, lo_s, hi_s) in enumerate(
+            zip(species_gas_spaces, species_gas_min, species_gas_max)
+        ):
+            sp_i = [int(x) for x in sp_s]
+            lo_i = [int(x) for x in lo_s]
+            hi_i = [int(x) for x in hi_s]
+            ng = len(sp_i)
+            if ng < 1 or ng > 8:
+                raise ValueError(f"Species {s_idx}: N_GAS must be in [1, 8], got {ng}")
+            if len(lo_i) != ng or len(hi_i) != ng:
+                raise ValueError(f"Species {s_idx}: min/max length must equal N_GAS")
+            for g, (ns, lo, hi) in enumerate(zip(sp_i, lo_i, hi_i)):
+                if ns <= 0 or lo < 0 or hi < lo:
+                    raise ValueError(
+                        f"Species {s_idx} GAS {g}: invalid (ns={ns}, lo={lo}, hi={hi})"
+                    )
+            ngas_list.append(str(ng))
+            sp_strs.append(",".join(str(x) for x in sp_i))
+            min_strs.append(",".join(str(x) for x in lo_i))
+            max_strs.append(",".join(str(x) for x in hi_i))
+        self.set("PreBO_GAS_n_gas", ",".join(ngas_list))
+        self.set("PreBO_GAS_spaces", ";".join(sp_strs))
+        self.set("PreBO_GAS_min", ";".join(min_strs))
+        self.set("PreBO_GAS_max", ";".join(max_strs))
+        self.set("PreBO_GAS_mode", gas_mode)
+        self.set("PreBO_GAS_inter_rotations", bool(inter_gas_rotations))
+
     def set_system(self, n_orbitals: int, n_electrons: int, spin: int = 0):
         """Set system specifics.
 
@@ -446,17 +568,68 @@ class ParametersWrapper:
         self.set("integral_file", integral_file)
 
     def _make_hf_occupation(self, n_orbitals: int, n_electrons: int, spin: int = 0):
-        """Make Hf occupation.
+        """Make Hf occupation (honoring GAS constraints when n_gas > 1)."""
+        n_gas = int(self._parameter_dict.get("n_gas", 1) or 1)
+        if n_gas > 1 and "gas_spaces" in self._parameter_dict:
+            spaces = [int(x) for x in str(self._parameter_dict["gas_spaces"]).split(",") if x.strip()]
+            gmin = [int(x) for x in str(self._parameter_dict["gas_min"]).split(",") if x.strip()]
+            gmax = [int(x) for x in str(self._parameter_dict["gas_max"]).split(",") if x.strip()]
+            mode = str(self._parameter_dict.get("gas_mode", "subspace"))
+            is_rel = str(self._parameter_dict.get("symmetry", "")) == "u1dg"
+            max_site = 1 if is_rel else 2
+            if sum(spaces) != n_orbitals:
+                raise ValueError(f"Sum of gas_spaces ({sum(spaces)}) != n_orbitals ({n_orbitals})")
+            sub_min = []
+            sub_max = []
+            for idx, (ns, lo, hi) in enumerate(zip(spaces, gmin, gmax)):
+                if mode == "cumulative":
+                    p_lo = gmin[idx - 1] if idx > 0 else 0
+                    p_hi = gmax[idx - 1] if idx > 0 else 0
+                    sub_min.append(max(0, lo - p_hi))
+                    sub_max.append(min(max_site * ns, hi - p_lo))
+                else:
+                    sub_min.append(lo)
+                    sub_max.append(min(max_site * ns, hi))
+            sub_n = list(sub_min)
+            rem = n_electrons - sum(sub_n)
+            if rem < 0:
+                raise ValueError("Total electrons below sum of GAS minima")
+            for idx in range(len(spaces)):
+                add = min(rem, sub_max[idx] - sub_n[idx])
+                sub_n[idx] += add
+                rem -= add
+            if rem != 0:
+                raise ValueError("Total electrons exceed GAS maxima")
+            occ_e = []
+            for ns, cnt in zip(spaces, sub_n):
+                left = cnt
+                for _ in range(ns):
+                    put = min(max_site, left)
+                    occ_e.append(put)
+                    left -= put
+            if is_rel:
+                codes = ["2" if e > 0 else "1" for e in occ_e]
+                self.set("hf_occ", ",".join(codes))
+                return
+            up_rem = int((n_electrons + spin) // 2)
+            dn_rem = int((n_electrons - spin) // 2)
+            codes = ["1"] * n_orbitals
+            for i, e in enumerate(occ_e):
+                if e == 2:
+                    codes[i] = "4"
+                    up_rem -= 1
+                    dn_rem -= 1
+            for i, e in enumerate(occ_e):
+                if e == 1:
+                    if up_rem > 0:
+                        codes[i] = "3"
+                        up_rem -= 1
+                    else:
+                        codes[i] = "2"
+                        dn_rem -= 1
+            self.set("hf_occ", ",".join(codes))
+            return
 
-        Parameters
-        ----------
-        n_orbitals : int
-            number of orbitals
-        n_electrons : int
-            number of electrons
-        spin : int
-            total spin (2S)
-        """
         doubly_occupied_electrons = n_electrons - spin
         singly_occupied_electrons = spin
         assert doubly_occupied_electrons % 2 == 0

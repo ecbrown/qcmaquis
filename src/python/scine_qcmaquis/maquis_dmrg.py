@@ -65,6 +65,8 @@ class QCMaquis:
         "_elec_states",
         "_vib_modes",
         "_num_basis",
+        "_root_rdms",
+        "_sa_weights",
     )
 
     def __init__(self, model: str = "electronic", **kwargs) -> None:
@@ -92,6 +94,8 @@ class QCMaquis:
             """Final energy of the system."""
             self._entropy_builder: Optional[EntropyBuilder] = None
             """Assembly s1, s2 and mut inf from qcmaquis"""
+            self._root_rdms: List[Tuple[Any, Any]] = []
+            self._sa_weights: List[float] = [1.0]
 
         elif model == "vibronic":
             self._elec_states = kwargs.get('elec_states', None)
@@ -193,6 +197,60 @@ class QCMaquis:
         """
         self._orbital_optimization = True
         self._parameters.set_orbital_optimization()
+
+    def set_gas_subspaces(
+        self,
+        gas_spaces: List[int],
+        gas_min: List[int],
+        gas_max: List[int],
+        gas_mode: str = "subspace",
+        inter_gas_rotations: bool = True,
+    ):
+        """Configure N_GAS = 1..8 GAS occupation restrictions."""
+        self._parameters.set_gas_subspaces(
+            gas_spaces,
+            gas_min,
+            gas_max,
+            gas_mode=gas_mode,
+            inter_gas_rotations=inter_gas_rotations,
+        )
+
+    def set_state_average(
+        self, n_states: int, weights: Optional[List[float]] = None
+    ):
+        """Configure state-averaged multi-root optimization."""
+        self._parameters.set_state_average(n_states, weights=weights)
+        raw_w = str(self._parameters.get("sa_weights") or "")
+        self._sa_weights = [float(x) for x in raw_w.split(",") if x.strip()] or [
+            1.0 / max(1, int(n_states))
+        ] * max(1, int(n_states))
+
+    def get_root_rdms(self) -> List[Tuple[Any, Any]]:
+        """Return root-resolved (onerdm, twordm) pairs from multi-root optimization."""
+        if self._root_rdms:
+            return list(self._root_rdms)
+        return [self.get_1_and_2rdms()]
+
+    def get_state_averaged_1_and_2rdms(
+        self, n_orb: Optional[int] = None
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Compute weighted state-averaged dense 1-RDM and chemist 2-RDM."""
+        norb = int(n_orb or self._parameters.get("L"))
+        sym = str(self._parameters.get("symmetry") or "")
+        is_rel = sym == "u1dg"
+        root_pairs = self.get_root_rdms()
+        weights = list(self._sa_weights)
+        if len(weights) != len(root_pairs):
+            weights = [1.0 / len(root_pairs)] * len(root_pairs)
+        wsum = sum(weights) or 1.0
+        weights = [w / wsum for w in weights]
+        dtype = np.complex128 if is_rel else np.float64
+        sa1 = np.zeros((norb, norb), dtype=dtype)
+        sa2 = np.zeros((norb, norb, norb, norb), dtype=dtype)
+        for w, (m1, m2) in zip(weights, root_pairs):
+            sa1 += w * unpack_1rdm_dense(m1, norb, is_complex=is_rel)
+            sa2 += w * unpack_2rdm_dense_chemist(m2, norb, is_relativistic=is_rel)
+        return sa1, sa2
 
     def set_transcorrelation(self):
         """Enable transcorrelation.
@@ -436,11 +494,20 @@ class QCMaquis:
             print(i, self._parameters.get_parameters_dict()[i])
 
         self._dmrg.run()
-        # excited states
-        # TODO: test this for feast
+        self._root_rdms = []
+        collect_rdms = bool(
+            self._orbital_optimization
+            or self._parameters.get("MEASURE[1rdm]")
+            or self._parameters.get("MEASURE[2rdm]")
+        )
+        # excited states / state-averaged multi-root optimization
         if n_states is not None:
             self._energy = []
             self._energy.append(self._dmrg.get_energy())
+            if collect_rdms:
+                r1 = self._dmrg.onerdm() if self._parameters.get("MEASURE[1rdm]") else ([[0, 0]], [0.0])
+                r2 = self._dmrg.twordm() if self._parameters.get("MEASURE[2rdm]") else ([[0, 0, 0, 0]], [0.0])
+                self._root_rdms.append((r1, r2))
             for state in range(1, n_states):
                 self._parameters.set_system(n_orbitals, n_electrons, spin)
                 self._parameters.set_excited_states_ortho(state)
@@ -449,6 +516,10 @@ class QCMaquis:
                     self._dmrg.set_integrals(self._integral_map)
                 self._dmrg.run()
                 self._energy.append(self._dmrg.get_energy())
+                if collect_rdms:
+                    r1 = self._dmrg.onerdm() if self._parameters.get("MEASURE[1rdm]") else ([[0, 0]], [0.0])
+                    r2 = self._dmrg.twordm() if self._parameters.get("MEASURE[2rdm]") else ([[0, 0, 0, 0]], [0.0])
+                    self._root_rdms.append((r1, r2))
         else:
             self._energy = self._dmrg.get_energy()
 
@@ -706,3 +777,50 @@ class QCMaquis:
 
             else:
                 raise ValueError("Invalid Measurements List")
+
+
+def unpack_1rdm_dense(
+    maquis_rdm1: Tuple[Any, Any], norb: int, is_complex: bool = False
+) -> np.ndarray:
+    """Convert QCMaquis sparse 1-RDM tuple (indices, values) to dense matrix."""
+    dtype = np.complex128 if is_complex else np.float64
+    dm1 = np.zeros((norb, norb), dtype=dtype)
+    for idx, val in zip(maquis_rdm1[0], maquis_rdm1[1]):
+        p, q = int(idx[0]), int(idx[1])
+        if 0 <= p < norb and 0 <= q < norb:
+            dm1[p, q] = val
+            if p != q:
+                dm1[q, p] = np.conjugate(val) if is_complex else val
+    return dm1
+
+
+def unpack_2rdm_dense_chemist(
+    maquis_rdm2: Tuple[Any, Any], norb: int, is_relativistic: bool = False
+) -> np.ndarray:
+    """Convert QCMaquis sparse 2-RDM tuple to dense chemist (p,q|r,s) tensor."""
+    dtype = np.complex128 if is_relativistic else np.float64
+    dm2 = np.zeros((norb, norb, norb, norb), dtype=dtype)
+    for idx, val in zip(maquis_rdm2[0], maquis_rdm2[1]):
+        p, q, r, s = int(idx[0]), int(idx[1]), int(idx[2]), int(idx[3])
+        if not (0 <= p < norb and 0 <= q < norb and 0 <= r < norb and 0 <= s < norb):
+            continue
+        if is_relativistic:
+            vc = np.conjugate(val)
+            dm2[p, q, r, s] = val
+            dm2[r, s, p, q] = val
+            dm2[r, q, p, s] = -val
+            dm2[p, s, r, q] = -val
+            dm2[q, p, s, r] = vc
+            dm2[s, r, q, p] = vc
+            dm2[s, p, q, r] = -vc
+            dm2[q, r, s, p] = -vc
+        else:
+            dm2[p, s, q, r] = val
+            dm2[q, r, p, s] = val
+            dm2[s, p, r, q] = val
+            dm2[r, q, s, p] = val
+            dm2[p, r, q, s] = val
+            dm2[q, s, p, r] = val
+            dm2[r, p, s, q] = val
+            dm2[s, q, r, p] = val
+    return dm2

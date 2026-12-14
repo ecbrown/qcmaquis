@@ -10,6 +10,7 @@
 
 #include "dmrg/mp_tensors/compression.h"
 #include "dmrg/mp_tensors/mps_initializers.h"
+#include "dmrg/models/MolecularHamiltonians/gas_constraints.hpp"
 
 template <class Matrix, class SymmGroup, class = void>
 struct hf_mps_init : public mps_initializer<Matrix, SymmGroup> {
@@ -45,6 +46,16 @@ struct hf_mps_init : public mps_initializer<Matrix, SymmGroup> {
 
     if (hf_init.size() != mps.length())
       throw std::runtime_error("HF occupation vector length != MPS length\n");
+
+    const int n_elec_gas =
+        parms.is_set("nelec")
+            ? parms["nelec"].template as<int>()
+            : static_cast<int>(SymmGroup::particleNumber(di.right_end));
+    const int spin2_gas =
+        parms.is_set("spin") ? parms["spin"].template as<int>() : 0;
+    maquis::gas::ensure_gas_hf_occupations(
+        parms, static_cast<int>(mps.length()), n_elec_gas, spin2_gas, hf_init
+    );
 
     typename SymmGroup::charge max_charge = SymmGroup::IdentityCharge;
     for (pos_t i = 0; i < mps.length(); ++i) {
@@ -134,6 +145,13 @@ struct hf_mps_init<Matrix, SymmGroup, symm_traits::enable_if_su2_t<SymmGroup> >
 
     if (hf_init.size() != mps.length())
       throw std::runtime_error("HF occupation vector length != MPS length\n");
+
+    const int n_elec_gas = parms["nelec"];
+    const int spin2_gas =
+        parms.is_set("spin") ? parms["spin"].template as<int>() : 0;
+    maquis::gas::ensure_gas_hf_occupations(
+        parms, static_cast<int>(mps.length()), n_elec_gas, spin2_gas, hf_init
+    );
 
     container_type bond_charges;
     bond_charges.insert(SymmGroup::IdentityCharge);

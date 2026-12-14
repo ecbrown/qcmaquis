@@ -398,6 +398,46 @@ class TermGenerator {
   }
 
   /**
+   * @brief Generates MPO terms for intra-species (i == j) or inter-species
+   *        pair 2-RDM (i != j, e.g. Gamma^{e alpha}_{pq,rs} = <a+^i_p a+^j_r a^j_s a^i_q>).
+   */
+  auto generate_terms2RDM(
+      const int& i, const int& mu, const int& nu, const int& j, const int& lam,
+      const int& sig
+  ) -> terms_type {
+    terms_type res;
+    std::vector<std::pair<part_type, pos_t>> nbody_term{
+        {static_cast<part_type>(i), static_cast<pos_t>(mu)},
+        {static_cast<part_type>(j), static_cast<pos_t>(lam)},
+        {static_cast<part_type>(j), static_cast<pos_t>(sig)},
+        {static_cast<part_type>(i), static_cast<pos_t>(nu)}
+    };
+#ifndef NDEBUG
+    for (auto const& iter : nbody_term) {
+      assert(iter.first < vec_orbitals.size());
+      assert(iter.second < vec_orbitals.at(iter.first));
+    }
+#endif
+    NBodyTerm nBodyTerm(nbody_term, isFermion, vec_orbitals, inv_order);
+    for (auto const& OpStr : nBodyTerm.getVecSymOpStr()) {
+      positions_type pos;
+      operators_type ops;
+      Symbols2Tag(pos, ops, OpStr);
+      value_type scaling = 1.;
+      auto ret = modelHelper<Matrix, NU1>::arrange_operators(
+          pos, ops, scaling, ptr_tag_handler
+      );
+      if (!ret.second) {
+        auto term = ret.first;
+        term.coeff = scaling;
+        res.push_back(term);
+        if (this->termVerbose_) std::cout << term << std::endl;
+      }
+    }
+    return res;
+  }
+
+  /**
    * Multiplies two `symbolic_terms` and returns their product.
    * @param lhs
    * @param rhs

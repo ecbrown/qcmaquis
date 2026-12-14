@@ -16,6 +16,7 @@
 #include <boost/lexical_cast.hpp>
 #include <numeric>
 #include "dmrg/utils/BaseParameters.h"
+#include "dmrg/models/MolecularHamiltonians/gas_constraints.hpp"
 #include "LatticeHelperClass.hpp"
 
 class Orbitals : public lattice_impl {
@@ -67,6 +68,7 @@ class Orbitals : public lattice_impl {
       );
     }
     numTypes = *std::max_element(irreps.begin(), irreps.end()) + 1;
+    init_gas_subspaces(parms);
   }
 
   std::vector<pos_t> forward(pos_t i) const override {
@@ -107,6 +109,16 @@ class Orbitals : public lattice_impl {
       return std::any(1);
     } else if (property == "ParticleType" && pos.size() == 1) {
       return std::any(0);
+    } else if (property == "n_gas") {
+      return std::any(n_gas_);
+    } else if (property == "gas_id" && pos.size() == 1) {
+      const int idx = static_cast<int>(pos[0]);
+      if (idx < 0 || idx >= static_cast<int>(site_gas_ids_.size())) {
+        return std::any(0);
+      }
+      return std::any(site_gas_ids_[idx]);
+    } else if (property == "gas_spaces") {
+      return std::any(gas_spaces_);
     } else {
       std::ostringstream ss;
       ss << "No property '" << property << "' with " << pos.size()
@@ -154,10 +166,54 @@ class Orbitals : public lattice_impl {
   }
 
  private:
+  void init_gas_subspaces(BaseParameters& parms) {
+    n_gas_ = parms.is_set("n_gas") ? parms["n_gas"].template as<int>() : 1;
+    if (n_gas_ < 1 || n_gas_ > maquis::gas::kMaxGasSubspaces) {
+      throw std::runtime_error("Orbitals: n_gas must be in [1, 8]");
+    }
+    site_gas_ids_.assign(L, 0);
+    if (n_gas_ == 1 && (!parms.is_set("gas_spaces") || parms["gas_spaces"].str().empty())) {
+      gas_spaces_.assign(1, static_cast<int>(L));
+      return;
+    }
+    gas_spaces_ = maquis::gas::parse_int_list(parms["gas_spaces"].str());
+    if (gas_spaces_.empty()) {
+      gas_spaces_.assign(1, static_cast<int>(L));
+    }
+    if (static_cast<int>(gas_spaces_.size()) != n_gas_) {
+      throw std::runtime_error("Orbitals: gas_spaces length must equal n_gas");
+    }
+    int offset = 0;
+    for (int g = 0; g < n_gas_; ++g) {
+      if (gas_spaces_[g] <= 0) {
+        throw std::runtime_error("Orbitals: GAS subspace size must be > 0");
+      }
+      for (int k = 0; k < gas_spaces_[g]; ++k) {
+        const int orig_site = offset + k;
+        if (orig_site >= L) {
+          throw std::runtime_error("Orbitals: sum(gas_spaces) exceeds L");
+        }
+        // Map original orbital index to lattice position under orbital_order
+        for (pos_t p = 0; p < L; ++p) {
+          if (order[p] == orig_site) {
+            site_gas_ids_[p] = g;
+          }
+        }
+      }
+      offset += gas_spaces_[g];
+    }
+    if (offset != L) {
+      throw std::runtime_error("Orbitals: sum(gas_spaces) must equal L");
+    }
+  }
+
   pos_t L;
   int numTypes;
+  int n_gas_ = 1;
   std::vector<subcharge> irreps;
   std::vector<int> order;
+  std::vector<int> gas_spaces_;
+  std::vector<int> site_gas_ids_;
 };
 
 #endif

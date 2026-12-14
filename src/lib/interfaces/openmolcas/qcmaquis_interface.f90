@@ -1916,5 +1916,100 @@ contains
 
    end subroutine qcmaquis_interface_deinit
 
+   !> Configure GAS subspace occupation restrictions (N_GAS = 1..8)
+   subroutine qcmaquis_interface_set_gas(ngas, gspaces, gmin, gmax, inter_rot)
+      interface
+         subroutine qcmaquis_interface_set_gas_C(ngas, gspaces, gmin, gmax, inter_rot) &
+            bind(C, name='qcmaquis_interface_set_gas')
+            import c_int, c_bool
+            integer(c_int), value :: ngas
+            integer(c_int), dimension(*), intent(in) :: gspaces, gmin, gmax
+            logical(c_bool), value :: inter_rot
+         end subroutine
+      end interface
+      integer, intent(in) :: ngas
+      integer, dimension(ngas), intent(in) :: gspaces, gmin, gmax
+      logical, intent(in) :: inter_rot
+      integer(c_int), dimension(8) :: gs_c, gmin_c, gmax_c
+      integer :: i
+
+      if (ngas < 1 .or. ngas > 8) stop "qcmaquis_interface_set_gas: ngas must be 1..8"
+      dmrg_gas%n_gas = ngas
+      dmrg_gas%inter_gas_rot = inter_rot
+      gs_c = 0; gmin_c = 0; gmax_c = 0
+      do i = 1, ngas
+         dmrg_gas%gas_orb(i) = gspaces(i)
+         dmrg_gas%gas_min(i) = gmin(i)
+         dmrg_gas%gas_max(i) = gmax(i)
+         gs_c(i) = int(gspaces(i), c_int)
+         gmin_c(i) = int(gmin(i), c_int)
+         gmax_c(i) = int(gmax(i), c_int)
+      end do
+#ifdef _MOLCAS_MPP_
+      if (dmrg_host_program_settings%myrank == 0) then
+#endif
+         call qcmaquis_interface_set_gas_C(int(ngas, c_int), gs_c, gmin_c, gmax_c, &
+                                           logical(inter_rot, c_bool))
+#ifdef _MOLCAS_MPP_
+      end if
+#endif
+   end subroutine qcmaquis_interface_set_gas
+
+   !> Configure state-averaged DMRG weights and extract SA 1-RDM / 2-RDM
+   subroutine qcmaquis_interface_set_sa_weights(nstates, weights)
+      interface
+         subroutine qcmaquis_interface_set_sa_weights_C(nstates, weights) &
+            bind(C, name='qcmaquis_interface_set_sa_weights')
+            import c_int, c_double
+            integer(c_int), value :: nstates
+            real(c_double), dimension(*), intent(in) :: weights
+         end subroutine
+      end interface
+      integer, intent(in) :: nstates
+      real*8, dimension(nstates), intent(in) :: weights
+      real(c_double), dimension(nstates) :: w_c
+      w_c = real(weights, c_double)
+#ifdef _MOLCAS_MPP_
+      if (dmrg_host_program_settings%myrank == 0) then
+#endif
+         call qcmaquis_interface_set_sa_weights_C(int(nstates, c_int), w_c)
+#ifdef _MOLCAS_MPP_
+      end if
+#endif
+   end subroutine qcmaquis_interface_set_sa_weights
+
+   subroutine qcmaquis_interface_get_sa_rdms(nstates, weights, norb, rdm1, rdm2)
+      interface
+         subroutine qcmaquis_interface_get_sa_1rdm_C(nstates, weights, norb, rdm1_out) &
+            bind(C, name='qcmaquis_interface_get_sa_1rdm')
+            import c_int, c_double
+            integer(c_int), value :: nstates, norb
+            real(c_double), dimension(*), intent(in) :: weights
+            real(c_double), dimension(*), intent(out) :: rdm1_out
+         end subroutine
+         subroutine qcmaquis_interface_get_sa_2rdm_C(nstates, weights, norb, rdm2_out) &
+            bind(C, name='qcmaquis_interface_get_sa_2rdm')
+            import c_int, c_double
+            integer(c_int), value :: nstates, norb
+            real(c_double), dimension(*), intent(in) :: weights
+            real(c_double), dimension(*), intent(out) :: rdm2_out
+         end subroutine
+      end interface
+      integer, intent(in) :: nstates, norb
+      real*8, dimension(nstates), intent(in) :: weights
+      real*8, dimension(norb, norb), intent(out) :: rdm1
+      real*8, dimension(norb, norb, norb, norb), intent(out) :: rdm2
+      real(c_double), dimension(nstates) :: w_c
+      w_c = real(weights, c_double)
+#ifdef _MOLCAS_MPP_
+      if (dmrg_host_program_settings%myrank == 0) then
+#endif
+         call qcmaquis_interface_get_sa_1rdm_C(int(nstates, c_int), w_c, int(norb, c_int), rdm1)
+         call qcmaquis_interface_get_sa_2rdm_C(int(nstates, c_int), w_c, int(norb, c_int), rdm2)
+#ifdef _MOLCAS_MPP_
+      end if
+#endif
+   end subroutine qcmaquis_interface_get_sa_rdms
+
 end module qcmaquis_interface
 

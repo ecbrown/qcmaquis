@@ -153,6 +153,30 @@ void qcmaquis_interface_get_fock_contracted_4rdm(
     const double* epsa, int nasht, int* indices, V* values, int size,
     int compressMPS = 0
 );
+
+// DMRG-SA-GASSCF (N_GAS = 1..8) configuration & state-averaged RDM helpers
+void qcmaquis_interface_set_gas(
+    int n_gas, const int* gas_spaces, const int* gas_min, const int* gas_max,
+    bool inter_gas_rotations
+);
+void qcmaquis_interface_set_sa_weights(int n_states, const V* weights);
+void qcmaquis_interface_get_sa_1rdm(
+    int n_states, const V* weights, int n_orb, V* rdm1_out
+);
+void qcmaquis_interface_get_sa_2rdm(
+    int n_states, const V* weights, int n_orb, V* rdm2_out
+);
+
+// PreBO-DMRG-SA-GASSCF per-species N_GAS = 1..8 & inter-species pair 2-RDM helpers
+void qcmaquis_interface_set_prebo_gas(
+    int n_species, const int* gas_n_gas, const char* gas_spaces_semicolon,
+    const char* gas_min_semicolon, const char* gas_max_semicolon,
+    const char* species_symbols_csv, bool inter_gas_rotations
+);
+void qcmaquis_interface_get_prebo_ea_2rdm(
+    int e_species_idx, int alpha_species_idx, int n_e_orb, int n_sp_orb,
+    V* ea_2rdm_out
+);
 }
 
 #endif

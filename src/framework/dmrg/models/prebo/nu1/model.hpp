@@ -198,6 +198,8 @@ class PreBO : public model_impl<Matrix, NU1_template<N>> {
     }
 
     std::regex expression_1ParticleRDM("^MEASURE\\[1rdm\\]");
+    std::regex expression_2ParticleRDM("^MEASURE\\[2rdm\\]");
+    std::regex expression_Ea2RDM("^MEASURE\\[ea_2rdm\\]");
     std::regex expression_MutualInformation("^MEASURE\\[mutinf\\]");
     std::smatch what;
 
@@ -207,6 +209,18 @@ class PreBO : public model_impl<Matrix, NU1_template<N>> {
       if (std::regex_match(lhs, what, expression_1ParticleRDM)) {
         meas.push_back(new measurements::PreBOParticleRDM<Matrix, N>(
             parms, lat, identities, fillings, ptr_term_generator
+        ));
+      }
+      if (std::regex_match(lhs, what, expression_2ParticleRDM)) {
+        meas.push_back(new measurements::PreBOParticleTwoRDM<Matrix, N>(
+            parms, lat, identities, fillings, ptr_term_generator, false,
+            "twoptdm"
+        ));
+      }
+      if (std::regex_match(lhs, what, expression_Ea2RDM)) {
+        meas.push_back(new measurements::PreBOParticleTwoRDM<Matrix, N>(
+            parms, lat, identities, fillings, ptr_term_generator, true,
+            "ea_twoptdm"
         ));
       }
       if (std::regex_match(lhs, what, expression_MutualInformation)) {

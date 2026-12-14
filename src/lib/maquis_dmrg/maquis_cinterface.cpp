@@ -11,6 +11,8 @@
 #include <array>
 #include <regex>
 #include "dmrg/models/MolecularHamiltonians/transform_symmetry.hpp"
+#include "dmrg/models/MolecularHamiltonians/gas_constraints.hpp"
+#include "dmrg/models/MolecularHamiltonians/sa_gasscf_driver.hpp"
 #include "maquis_dmrg.h"
 #include "starting_guess.h"
 #include "dmrg/utils/stdout_redirector.hpp"
@@ -619,5 +621,147 @@ void qcmaquis_interface_get_fock_contracted_4rdm(
     indices[6 * i + 4] = trans3rdm_meas.first[i][4];
     indices[6 * i + 5] = trans3rdm_meas.first[i][5];
   }
+}
+
+namespace {
+std::string format_csv_ints(const int* arr, int n) {
+  std::string out;
+  for (int i = 0; i < n; ++i) {
+    out += std::to_string(arr[i]);
+    if (i + 1 < n) out += ",";
+  }
+  return out;
+}
+}  // namespace
+
+void qcmaquis_interface_set_gas(
+    int n_gas, const int* gas_spaces, const int* gas_min, const int* gas_max,
+    bool inter_gas_rotations
+) {
+  if (n_gas < 1 || n_gas > maquis::gas::kMaxGasSubspaces ||
+      !gas_spaces || !gas_min || !gas_max) {
+    throw std::runtime_error(
+        "qcmaquis_interface_set_gas: invalid GAS subspace arguments"
+    );
+  }
+  parms.set("n_gas", n_gas);
+  parms.set("gas_spaces", format_csv_ints(gas_spaces, n_gas));
+  parms.set("gas_min", format_csv_ints(gas_min, n_gas));
+  parms.set("gas_max", format_csv_ints(gas_max, n_gas));
+  parms.set("gas_inter_rotations", inter_gas_rotations);
+}
+
+void qcmaquis_interface_set_sa_weights(int n_states, const V* weights) {
+  if (n_states < 1) {
+    throw std::runtime_error("qcmaquis_interface_set_sa_weights: n_states < 1");
+  }
+  parms.set("sa_nstates", n_states);
+  if (weights != nullptr) {
+    std::ostringstream oss;
+    for (int i = 0; i < n_states; ++i) {
+      if (i > 0) oss << ",";
+      oss << weights[i];
+    }
+    parms.set("sa_weights", oss.str());
+  }
+}
+
+void qcmaquis_interface_get_sa_1rdm(
+    int n_states, const V* weights, int n_orb, V* rdm1_out
+) {
+  if (n_states < 1 || n_orb < 1 || !rdm1_out) {
+    throw std::runtime_error("qcmaquis_interface_get_sa_1rdm: invalid args");
+  }
+  const std::size_t n2 = static_cast<std::size_t>(n_orb) * n_orb;
+  std::fill(rdm1_out, rdm1_out + n2, 0.0);
+  double wsum = 0.0;
+  for (int st = 0; st < n_states; ++st) {
+    const double w = weights ? weights[st] : (1.0 / n_states);
+    wsum += w;
+    qcmaquis_interface_set_state(st);
+    const auto& meas = interface_ptr->onerdm();
+    auto dm1 = maquis::gas::unpack_1rdm_dense<V>(n_orb, meas);
+    for (std::size_t k = 0; k < n2; ++k) {
+      rdm1_out[k] += w * dm1[k];
+    }
+  }
+  if (wsum > 0.0 && std::abs(wsum - 1.0) > 1e-12) {
+    for (std::size_t k = 0; k < n2; ++k) rdm1_out[k] /= wsum;
+  }
+}
+
+void qcmaquis_interface_get_sa_2rdm(
+    int n_states, const V* weights, int n_orb, V* rdm2_out
+) {
+  if (n_states < 1 || n_orb < 1 || !rdm2_out) {
+    throw std::runtime_error("qcmaquis_interface_get_sa_2rdm: invalid args");
+  }
+  const std::size_t n = static_cast<std::size_t>(n_orb);
+  const std::size_t n4 = n * n * n * n;
+  std::fill(rdm2_out, rdm2_out + n4, 0.0);
+  const bool is_rel =
+      parms.is_set("symmetry") && parms["symmetry"].str() == "u1dg";
+  double wsum = 0.0;
+  for (int st = 0; st < n_states; ++st) {
+    const double w = weights ? weights[st] : (1.0 / n_states);
+    wsum += w;
+    qcmaquis_interface_set_state(st);
+    const auto& meas = interface_ptr->twordm();
+    auto dm2 = maquis::gas::unpack_2rdm_dense_chemist<V>(n_orb, meas, is_rel);
+    for (std::size_t k = 0; k < n4; ++k) {
+      rdm2_out[k] += w * dm2[k];
+    }
+  }
+  if (wsum > 0.0 && std::abs(wsum - 1.0) > 1e-12) {
+    for (std::size_t k = 0; k < n4; ++k) rdm2_out[k] /= wsum;
+  }
+}
+
+void qcmaquis_interface_set_prebo_gas(
+    int n_species, const int* gas_n_gas, const char* gas_spaces_semicolon,
+    const char* gas_min_semicolon, const char* gas_max_semicolon,
+    const char* species_symbols_csv, bool inter_gas_rotations
+) {
+  if (n_species < 1 || !gas_n_gas || !gas_spaces_semicolon ||
+      !gas_min_semicolon || !gas_max_semicolon) {
+    throw std::runtime_error(
+        "qcmaquis_interface_set_prebo_gas: invalid PreBO GAS arguments"
+    );
+  }
+  for (int s = 0; s < n_species; ++s) {
+    if (gas_n_gas[s] < 1 || gas_n_gas[s] > maquis::gas::kMaxGasSubspaces) {
+      throw std::runtime_error(
+          "qcmaquis_interface_set_prebo_gas: per-species N_GAS must be in [1, 8]"
+      );
+    }
+  }
+  parms.set("PreBO_GAS_n_gas", format_csv_ints(gas_n_gas, n_species));
+  parms.set("PreBO_GAS_spaces", std::string(gas_spaces_semicolon));
+  parms.set("PreBO_GAS_min", std::string(gas_min_semicolon));
+  parms.set("PreBO_GAS_max", std::string(gas_max_semicolon));
+  if (species_symbols_csv && *species_symbols_csv) {
+    parms.set("PreBO_SpeciesSymbols", std::string(species_symbols_csv));
+  }
+  parms.set("PreBO_GAS_inter_rotations", inter_gas_rotations);
+}
+
+void qcmaquis_interface_get_prebo_ea_2rdm(
+    int e_species_idx, int alpha_species_idx, int n_e_orb, int n_sp_orb,
+    V* ea_2rdm_out
+) {
+  if (e_species_idx < 0 || alpha_species_idx < 0 || n_e_orb < 1 ||
+      n_sp_orb < 1 || !ea_2rdm_out) {
+    throw std::runtime_error(
+        "qcmaquis_interface_get_prebo_ea_2rdm: invalid arguments"
+    );
+  }
+  const std::size_t total = static_cast<std::size_t>(n_e_orb) * n_e_orb *
+                            static_cast<std::size_t>(n_sp_orb) * n_sp_orb;
+  std::fill(ea_2rdm_out, ea_2rdm_out + total, 0.0);
+  const auto& meas = interface_ptr->getMeasurement("ea_twoptdm");
+  auto ea = maquis::gas::unpack_prebo_ea_2rdm_dense<V>(
+      e_species_idx, alpha_species_idx, n_e_orb, n_sp_orb, meas
+  );
+  std::copy(ea.begin(), ea.end(), ea_2rdm_out);
 }
 }

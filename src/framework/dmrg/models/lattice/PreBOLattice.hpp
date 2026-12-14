@@ -15,6 +15,7 @@
 #include <boost/lexical_cast.hpp>
 #include <numeric>
 #include "dmrg/utils/BaseParameters.h"
+#include "dmrg/models/MolecularHamiltonians/gas_constraints.hpp"
 
 // +----------------------------+
 //  PRE BORN OPPENHEIMER LATTICE
@@ -132,6 +133,23 @@ class PreBOLattice : public lattice_impl {
       }
     }  // for loop
 
+    if (parms.is_set("PreBO_GAS_spaces") || parms.is_set("PreBO_GAS_n_gas") ||
+        parms.is_set("PreBO_SpeciesSymbols")) {
+      const auto prebo_gas = maquis::gas::parse_prebo_gas_config(parms);
+      vec_site_gas = prebo_gas.site_gas_id;
+      for (const auto& meta : prebo_gas.species_meta) {
+        vec_species_symbols.push_back(meta.symbol);
+      }
+    } else {
+      vec_site_gas.assign(L, 0);
+      for (int s = 0; s < num_particle_types; ++s) {
+        const auto meta = maquis::gas::resolve_prebo_species_metadata(
+            s, "", isFermion[s], vec_particles[s], vec_orbitals[s]
+        );
+        vec_species_symbols.push_back(meta.symbol);
+      }
+    }
+
   }  // Constructor
   // +-------+
   //  Methods
@@ -217,6 +235,10 @@ class PreBOLattice : public lattice_impl {
       return std::any(m_order);
     } else if (property == "inv_order") {
       return std::any(m_inv_order);
+    } else if (property == "species_symbols") {
+      return std::any(vec_species_symbols);
+    } else if (property == "site_gas") {
+      return std::any(vec_site_gas);
     } else {
       std::ostringstream ss;
       ss << "No property '" << property << "' with " << pos.size()
@@ -256,6 +278,8 @@ class PreBOLattice : public lattice_impl {
   std::vector<pos_t> m_inv_order;  // inverted ordering of the sites
   std::vector<std::size_t>
       vec_max_m;  // Stores max bond dim for all particle types
+  std::vector<std::string> vec_species_symbols;
+  std::vector<int> vec_site_gas;
 
   // +-------------------+
   //   Printing routines

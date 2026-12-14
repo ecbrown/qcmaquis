@@ -43,7 +43,8 @@ struct default_mps_init : public mps_initializer<Matrix, SymmGroup> {
       BaseParameters& parms, std::vector<Index<SymmGroup> > const& phys_dims_,
       typename SymmGroup::charge right_end_, std::vector<int> const& site_type_
   )
-      : init_bond_dimension(parms["init_bond_dimension"]),
+      : parms_ref(parms),
+        init_bond_dimension(parms["init_bond_dimension"]),
         phys_dims(phys_dims_),
         right_end(right_end_),
         site_type(site_type_) {
@@ -68,9 +69,10 @@ struct default_mps_init : public mps_initializer<Matrix, SymmGroup> {
       typename Matrix::value_type val = 0
   ) {
     parallel::scheduler_balanced scheduler(mps.length());
-    // Compute the indexes which are allowed by symmetry
-    std::vector<Index<SymmGroup> > allowed =
-        allowed_sectors(site_type, phys_dims, right_end, Mmax);
+    // Compute the indexes which are allowed by symmetry (and GAS bounds if set)
+    std::vector<Index<SymmGroup> > allowed = allowed_sectors_gas(
+        site_type, phys_dims, right_end, Mmax, &parms_ref
+    );
     // Populates the MPS tensor
     std::size_t L = mps.length();
     for (int i = 0; i < L; i++) {
@@ -83,6 +85,7 @@ struct default_mps_init : public mps_initializer<Matrix, SymmGroup> {
   }
 
   // Class members
+  BaseParameters parms_ref;
   int init_bond_dimension;
   std::vector<Index<SymmGroup> > phys_dims;
   typename SymmGroup::charge right_end;

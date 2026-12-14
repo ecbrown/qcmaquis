@@ -387,6 +387,48 @@ class DmrgParameters : public BaseParameters {
     );
     add_option("nelec", "Total number of electrons in su2u1(pg) calculation");
 
+    // DMRG-SA-GASSCF (N_GAS = 1..8) occupation restrictions & state averaging
+    add_option(
+        "n_gas",
+        "Number of Generalized Active Space (GAS) subspaces (1..8)",
+        value(1)
+    );
+    add_option(
+        "gas_spaces",
+        "Comma-separated orbital counts per GAS subspace",
+        value("")
+    );
+    add_option(
+        "gas_min",
+        "Comma-separated minimum electron occupation per GAS subspace",
+        value("")
+    );
+    add_option(
+        "gas_max",
+        "Comma-separated maximum electron occupation per GAS subspace",
+        value("")
+    );
+    add_option(
+        "gas_mode",
+        "GAS occupation constraint mode: subspace or cumulative",
+        value("subspace")
+    );
+    add_option(
+        "gas_inter_rotations",
+        "Allow non-redundant inter-GAS active-active orbital rotations",
+        value(true)
+    );
+    add_option(
+        "sa_nstates",
+        "Number of state-averaged roots for DMRG-SA-GASSCF",
+        value(1)
+    );
+    add_option(
+        "sa_weights",
+        "Comma-separated weights for state-averaged DMRG-SA-GASSCF",
+        value("")
+    );
+
     // Canonical vDMRG-related parameters for the Watson Hamiltonian
     add_option(
         "watson_max_coupling",
@@ -442,6 +484,48 @@ class DmrgParameters : public BaseParameters {
     add_option(
         "PreBO_InitialStateVector",
         "Number of particles in alpha/beta state for each particle."
+    );
+    add_option(
+        "PreBO_SpeciesSymbols",
+        "Comma-separated symbols for each PreBO quantum species (e-, H+, D+, T+, e+, mu-)."
+    );
+    add_option(
+        "PreBO_SpeciesMasses",
+        "Comma-separated masses in m_e for each PreBO quantum species."
+    );
+    add_option(
+        "PreBO_SpeciesCharges",
+        "Comma-separated electric charges for each PreBO quantum species."
+    );
+    add_option(
+        "PreBO_SpeciesSpins",
+        "Comma-separated spin quantum numbers for each PreBO quantum species."
+    );
+    add_option(
+        "PreBO_GAS_n_gas",
+        "Comma-separated N_GAS (1..8) subspace counts per PreBO quantum species."
+    );
+    add_option(
+        "PreBO_GAS_spaces",
+        "Semicolon-separated per-species CSV of orbital counts per GAS subspace."
+    );
+    add_option(
+        "PreBO_GAS_min",
+        "Semicolon-separated per-species CSV of minimum particle counts per GAS subspace."
+    );
+    add_option(
+        "PreBO_GAS_max",
+        "Semicolon-separated per-species CSV of maximum particle counts per GAS subspace."
+    );
+    add_option(
+        "PreBO_GAS_mode",
+        "PreBO GAS occupation mode ('subspace' or 'cumulative')",
+        value("subspace")
+    );
+    add_option(
+        "PreBO_GAS_inter_rotations",
+        "Enable non-redundant inter-GAS active-active rotations per species in PreBO-DMRG-SA-GASSCF",
+        value(true)
     );
 
     // Vibronic settings

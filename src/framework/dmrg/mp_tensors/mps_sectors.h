@@ -10,6 +10,7 @@
 
 #include "dmrg/block_matrix/indexing.h"
 #include "dmrg/models/MolecularHamiltonians/pg_util.h"
+#include "dmrg/models/MolecularHamiltonians/gas_constraints.hpp"
 #include "dmrg/mp_tensors/charge_detail.h"
 
 template <class T>
@@ -120,6 +121,33 @@ inline std::vector<Index<SymmGroup> > allowed_sectors(
 
   // printAllowed(allowed);
 
+  return allowed;
+}
+
+template <class SymmGroup>
+inline std::vector<Index<SymmGroup> > allowed_sectors_gas(
+    std::vector<int> const& site_type,
+    std::vector<Index<SymmGroup> > const& phys_dims,
+    typename SymmGroup::charge right_end, std::size_t Mmax,
+    BaseParameters const* parms_opt
+) {
+  std::vector<Index<SymmGroup> > allowed =
+      allowed_sectors(site_type, phys_dims, right_end, Mmax);
+  if (!parms_opt) return allowed;
+  if (parms_opt->is_set("PreBO_ParticleTypeVector") &&
+      (parms_opt->is_set("PreBO_GAS_spaces") ||
+       parms_opt->is_set("PreBO_GAS_n_gas"))) {
+    maquis::gas::filter_prebo_gas_bond_sectors<SymmGroup>(allowed, *parms_opt);
+    return allowed;
+  }
+  const int n_gas =
+      parms_opt->is_set("n_gas") ? (*parms_opt)["n_gas"].template as<int>() : 1;
+  if (n_gas <= 1) return allowed;
+  const int n_elec = maquis::gas::gas_particle_count<SymmGroup>(right_end);
+  const auto cfg = maquis::gas::parse_gas_config(
+      *parms_opt, static_cast<int>(site_type.size()), n_elec
+  );
+  maquis::gas::filter_gas_bond_sectors<SymmGroup>(allowed, cfg);
   return allowed;
 }
 

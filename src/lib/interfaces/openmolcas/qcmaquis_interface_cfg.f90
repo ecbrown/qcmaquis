@@ -115,6 +115,16 @@ module qcmaquis_interface_cfg
    end type type_orbital_space
    type(type_orbital_space), save :: dmrg_orbital_space
 
+   !> definition of "gas_space" data type (DMRG-SA-GASSCF, N_GAS = 1..8)
+   type type_gas_space
+      integer*8              :: n_gas = 1
+      integer*8              :: gas_orb(8) = 0
+      integer*8              :: gas_min(8) = 0
+      integer*8              :: gas_max(8) = 0
+      logical*8              :: inter_gas_rot = .true.
+   end type type_gas_space
+   type(type_gas_space), save, public :: dmrg_gas
+
    !> definition of "energy" data type
    type type_energy
       real*8 :: rdm = 0.0d0
