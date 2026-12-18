@@ -293,7 +293,7 @@ static int qcm_open_14_groups(
          qcm_put_str_scalar(out->g_aim, "status", "pending") &&
          qcm_put_i32_scalar(out->g_aim, "has_topology", 0) &&
          qcm_put_i32_scalar(out->g_aim, "has_basins", 0) &&
-         qcm_put_i32_scalar(out->g_aim, "has_iqa", 0) &&
+         qcm_put_i32_scalar(out->g_aim, "has_bie", 0) &&
          qcm_put_str_scalar(out->g_meta, "producer", "qcmaquis") &&
          qcm_put_str_scalar(out->g_meta, "format_version", "1.0.0") &&
          qcm_put_str_scalar(out->g_meta, "wfx_source_tag", src_fmt) &&

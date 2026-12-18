@@ -1,4 +1,4 @@
-"""Optional Python ctypes bridge to libaim 0.0.1 / libaim_qcmaquis_direct."""
+"""Optional Python ctypes bridge to libaim_qcmaquis_direct (AIM 0.0.2 or newer)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+
+MIN_AIM_VERSION = (0, 0, 2)
 
 _LIB_CANDIDATES = (
     "libaim_qcmaquis_direct.so",
@@ -43,13 +45,13 @@ def is_direct_bridge_available(lib_path: Optional[str] = None) -> bool:
 
 
 class DirectAimBridge:
-    """Thin ctypes wrapper for optional in-process AIM execution via libaim 0.0.1."""
+    """Thin ctypes wrapper for optional in-process AIM execution via libaim."""
 
     AIM_EXEC_SERIAL = 0
     AIM_EXEC_OPENMP = 1
-    AIM_H5_IQA_OFF = 0
-    AIM_H5_IQA_ON = 1
-    AIM_H5_IQA_AUTO = 2
+    AIM_H5_BIE_OFF = 0
+    AIM_H5_BIE_ON = 1
+    AIM_H5_BIE_AUTO = 2
 
     def __init__(self, lib_path: Optional[str] = None) -> None:
         lib = _find_library(lib_path)
@@ -60,6 +62,13 @@ class DirectAimBridge:
             )
         self._lib = lib
         self._configure_signatures()
+        found = self.version()
+        if found < MIN_AIM_VERSION:
+            raise RuntimeError(
+                "loaded AIM library is version %d.%d.%d but the bridge needs %d.%d.%d or newer; "
+                "set QCMAQUIS_AIM_DIRECT_LIB to a library built from the selected AIM bundle"
+                % (found + MIN_AIM_VERSION)
+            )
 
     def _configure_signatures(self) -> None:
         lib = self._lib
@@ -129,7 +138,7 @@ class DirectAimBridge:
         *,
         out_wfx_path: Optional[str] = None,
         n_threads: int = 0,
-        iqa_mode: int = AIM_H5_IQA_AUTO,
+        bie_mode: int = AIM_H5_BIE_AUTO,
         populate_integrals: int = 1,
         tol_energy_hartree: Optional[float] = None,
     ) -> Dict[str, int]:
@@ -162,7 +171,7 @@ class DirectAimBridge:
                 self._lib.aim_h5_run_project(
                     ctx,
                     os.fsencode(h5_path),
-                    int(iqa_mode),
+                    int(bie_mode),
                     int(populate_integrals),
                     ctypes.byref(n_cps),
                     ctypes.byref(n_atoms),

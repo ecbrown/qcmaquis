@@ -26,16 +26,13 @@ struct AimAtomSummary {
   double G = 0.0;
   double K = 0.0;
   double L = 0.0;
-  double V_IQA = 0.0;
-  double E_IQA = 0.0;
+  double V_BIE = 0.0;
+  double E_BIE = 0.0;
 };
 
 struct DirectAimOptions {
   int32_t n_threads = 0; /* 0 = all available processors */
-  int32_t n_theta = 48;
-  int32_t n_phi = 96;
-  int32_t n_rad = 64;
-  int32_t iqa_mode = 2; /* AIM_H5_IQA_AUTO */
+  int32_t bie_mode = 2;  /* AIM_H5_BIE_AUTO; 0 = off, 1 = require */
   int32_t populate_integrals = 1;
   double tol_energy_hartree = 0.0; /* 0 = preserve AIM's existing default */
   int32_t max_cps = 512;
@@ -46,7 +43,7 @@ struct DirectAimOptions {
 
 struct DirectAimReport {
   int32_t status = 0;
-  int32_t aim_version[3] = {0, 0, 1};
+  int32_t aim_version[3] = {0, 0, 0}; /* set from the linked AIM */
   double ortho_err = 0.0;
   int32_t perm_repaired = 0;
   int32_t n_atoms = 0;
@@ -59,8 +56,8 @@ struct DirectAimReport {
   double total_G = 0.0;
   double total_K = 0.0;
   double total_L = 0.0;
-  double total_V_IQA = 0.0;
-  double total_E_IQA = 0.0;
+  double total_V_BIE = 0.0;
+  double total_E_BIE = 0.0;
   std::vector<AimAtomSummary> atoms;
 };
 
@@ -108,7 +105,7 @@ int32_t qcmaquis_aim_direct_version(int32_t* major, int32_t* minor, int32_t* pat
 int32_t qcmaquis_aim_direct_run_h5(
     const char* h5_path,
     int32_t n_threads,
-    int32_t iqa_mode,
+    int32_t bie_mode,
     int32_t populate_integrals,
     int32_t* n_cps_out,
     int32_t* n_atoms_out
@@ -116,7 +113,7 @@ int32_t qcmaquis_aim_direct_run_h5(
 int32_t qcmaquis_aim_direct_run_h5_with_energy_tolerance(
     const char* h5_path,
     int32_t n_threads,
-    int32_t iqa_mode,
+    int32_t bie_mode,
     int32_t populate_integrals,
     double tol_energy_hartree,
     int32_t* n_cps_out,

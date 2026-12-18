@@ -97,7 +97,7 @@ def _init_14_groups(hf: h5py.File, src_fmt: str, title: str) -> Dict[str, h5py.G
     _put_str_scalar(groups["aim"], "status", "pending")
     _put_i32_scalar(groups["aim"], "has_topology", 0)
     _put_i32_scalar(groups["aim"], "has_basins", 0)
-    _put_i32_scalar(groups["aim"], "has_iqa", 0)
+    _put_i32_scalar(groups["aim"], "has_bie", 0)
     _put_str_scalar(groups["metadata"], "producer", "qcmaquis")
     _put_str_scalar(groups["metadata"], "format_version", "1.0.0")
     _put_str_scalar(groups["metadata"], "wfx_source_tag", src_fmt)
