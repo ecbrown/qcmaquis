@@ -4,7 +4,8 @@
 macro(import_pybind11)
   # If the target already exists, do nothing
   if(NOT TARGET pybind11::pybind11)
-    find_package(pybind11 2.10.4 EXACT QUIET)
+    # The Python 3.14 environment provides pybind11 3.1; accept newer compatible releases.
+    find_package(pybind11 2.10.4 QUIET)
     if(TARGET pybind11::pybind11)
       message(STATUS "Found pybind11 at ${pybind11_DIR}")
     else()
