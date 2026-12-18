@@ -13,7 +13,7 @@
 #include <sstream>
 #include <vector>
 
-#include "aim.h"
+#include <aim.h>
 
 namespace maquis {
 namespace aim_direct {
