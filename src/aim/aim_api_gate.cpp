@@ -1,6 +1,6 @@
+/* (C) 2026 Eric C. Brown. Released under the 3-clause BSD license of this repository (see LICENSE.txt). */
+
 /**
- * (C) 2026 Eric Brown
- *
  * Compile-only check of the AIM API that aim_qcmaquis_direct.cpp is written
  * against. It is compiled when CMake selects an AIM build (configure time) and
  * as the target aim_direct_api_gate (CTest). An AIM rename or an argument

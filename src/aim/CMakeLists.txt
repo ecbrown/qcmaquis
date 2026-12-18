@@ -1,4 +1,4 @@
-# (C) 2026 Eric Brown
+# (C) 2026 Eric C. Brown. Released under the 3-clause BSD license of this repository (see LICENSE.txt).
 # Optional in-process bridge to a caller-selected AIM build.
 #
 # Name exactly one source of AIM:

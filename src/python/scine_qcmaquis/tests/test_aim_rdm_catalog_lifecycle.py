@@ -1,4 +1,4 @@
-# (C) 2026 Eric Brown
+# (C) 2026 Eric C. Brown. Released under the 3-clause BSD license of this repository (see LICENSE.txt).
 """Offline controls for state lifecycle evidence in the AIM RDM catalog."""
 
 import importlib.util
