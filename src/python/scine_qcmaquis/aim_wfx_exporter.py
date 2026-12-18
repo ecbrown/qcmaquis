@@ -12,9 +12,11 @@ from __future__ import annotations
 import math
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+
+from .aim_rdm_catalog import build_scalar_state_archive, state_archive_wfx_text
 
 
 _TAB35: Tuple[Tuple[int, int, int], ...] = (
@@ -316,6 +318,7 @@ def write_aim_wfx_1c(
     state_1rdms: Optional[Sequence[Tuple[int, str, np.ndarray]]] = None,
     active_mo_indices_0based: Optional[Sequence[int]] = None,
     active_2rdms: Optional[Sequence[Tuple[int, np.ndarray]]] = None,
+    rdm_archive_text: Optional[str] = None,
     gas_spec_text: Optional[str] = None,
 ) -> Path:
     """Write a canonical AIM-WFX-3.0 1c scalar wavefunction file."""
@@ -403,6 +406,8 @@ def write_aim_wfx_1c(
                     buf = []
             chunks.append("</2RDM Block>\n")
         chunks.append("</Active 2-RDMs>\n")
+    if rdm_archive_text:
+        chunks.append(rdm_archive_text)
     if gas_spec_text:
         chunks.append(f"<GAS Subspace Specification>\n{gas_spec_text}\n</GAS Subspace Specification>\n")
     chunks.append("<End of WFX File>\n")
@@ -678,6 +683,7 @@ def export_pyscf_dmrg_to_wfx(
     root_rdm1_act: Optional[Sequence[np.ndarray]] = None,
     root_rdm2_act_chem: Optional[Sequence[np.ndarray]] = None,
     energy_hartree: Optional[float] = None,
+    state_identity: Optional[Mapping[str, Any]] = None,
     title: str = "QCMaquis DMRG-SCF AIM-WFX-3.0",
     gas_spec_text: Optional[str] = None,
 ) -> Path:
@@ -725,6 +731,24 @@ def export_pyscf_dmrg_to_wfx(
     nuc_q = [float(mol.atom_charge(a)) for a in range(mol.natm)]
     coords = np.asarray(mol.atom_coords(unit="Bohr"), dtype=np.float64)
 
+    rdm_archive_text = None
+    if state_identity is not None:
+        if len(state_1rdms) != 1 or len(active_2rdms) != 1:
+            raise ValueError("exact QCMaquis state identity requires one matching 1- and 2-RDM block")
+        if state_1rdms[0][0] != active_2rdms[0][0] or state_1rdms[0][1] != "CI_UNRELAXED":
+            raise ValueError("exact QCMaquis state identity must match the CI_UNRELAXED rank-1/2 block")
+        identity = dict(state_identity)
+        identity["n_core"] = int(n_core)
+        archive = build_scalar_state_archive(
+            identity,
+            mo_primitive_coeffs=mo_prim,
+            rdm1_full=state_1rdms[0][2],
+            rdm2_active_chemist=active_2rdms[0][1],
+            active_mo_indices_0based=list(range(n_core, n_occ_space)),
+            n_electrons=n_elec,
+        )
+        rdm_archive_text = state_archive_wfx_text(archive)
+
     return write_aim_wfx_1c(
         path,
         atomic_numbers=at_nums,
@@ -746,6 +770,7 @@ def export_pyscf_dmrg_to_wfx(
         state_1rdms=state_1rdms or None,
         active_mo_indices_0based=list(range(n_core, n_occ_space)) if active_2rdms else None,
         active_2rdms=active_2rdms or None,
+        rdm_archive_text=rdm_archive_text,
         gas_spec_text=gas_spec_text,
     )
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import h5py
 import numpy as np
@@ -20,6 +20,7 @@ from .aim_wfx_exporter import (
     cartesian_gto_norm,
     unfold_pyscf_mol_to_raw_primitives,
 )
+from .aim_rdm_catalog import build_scalar_state_archive, write_state_archive_h5
 
 
 AIM_C_AU = 137.035999084
@@ -153,6 +154,7 @@ def write_aim_h5_1c(
     state_1rdms: Optional[Sequence[Tuple[int, str, np.ndarray]]] = None,
     active_mo_indices_0based: Optional[Sequence[int]] = None,
     active_2rdms: Optional[Sequence[Tuple[int, np.ndarray]]] = None,
+    state_archive: Optional[Dict[str, Any]] = None,
     raw_wfx_text: Optional[str] = None,
 ) -> Path:
     """Write canonical 14-group V110 AIM HDF5 file for a 1c scalar wavefunction."""
@@ -233,6 +235,9 @@ def write_aim_h5_1c(
                 [np.asarray(t, dtype=np.float64).ravel() for _, t in active_2rdms], axis=0
             )
             _put_f64_arr(ga2, "tensors", tens)
+
+        if state_archive is not None:
+            write_state_archive_h5(g["rdm"], state_archive)
 
         if raw_wfx_text:
             raw_b = np.frombuffer(raw_wfx_text.encode("utf-8"), dtype=np.uint8)
@@ -490,6 +495,7 @@ def export_pyscf_dmrg_to_aimh5(
     root_rdm1_act: Optional[Sequence[np.ndarray]] = None,
     root_rdm2_act_chem: Optional[Sequence[np.ndarray]] = None,
     energy_hartree: Optional[float] = None,
+    state_identity: Optional[Mapping[str, Any]] = None,
     title: str = "QCMaquis DMRG-SCF AIM HDF5",
 ) -> Path:
     """Export PySCF + QCMaquis 1c DMRG/SA-GASSCF wavefunction into 14-group V110 AIM HDF5."""
@@ -527,6 +533,23 @@ def export_pyscf_dmrg_to_aimh5(
     elif rdm2_act_chem is not None:
         active_2rdms.append((1, np.asarray(rdm2_act_chem, dtype=np.float64)))
 
+    state_archive = None
+    if state_identity is not None:
+        if len(state_1rdms) != 1 or len(active_2rdms) != 1 or not active_2rdms:
+            raise ValueError("exact QCMaquis state identity requires one matching 1- and 2-RDM block")
+        if state_1rdms[0][0] != active_2rdms[0][0] or state_1rdms[0][1] != "CI_UNRELAXED":
+            raise ValueError("exact QCMaquis state identity must match the CI_UNRELAXED rank-1/2 block")
+        identity = dict(state_identity)
+        identity["n_core"] = int(n_core)
+        state_archive = build_scalar_state_archive(
+            identity,
+            mo_primitive_coeffs=mo_prim,
+            rdm1_full=state_1rdms[0][2],
+            rdm2_active_chemist=active_2rdms[0][1],
+            active_mo_indices_0based=list(range(n_core, n_occ_space)),
+            n_electrons=float(mol.tot_electrons()),
+        )
+
     n_elec = float(mol.tot_electrons())
     spin = int(getattr(mol, "spin", 0))
     return write_aim_h5_1c(
@@ -550,6 +573,7 @@ def export_pyscf_dmrg_to_aimh5(
         state_1rdms=state_1rdms or None,
         active_mo_indices_0based=list(range(n_core, n_occ_space)) if active_2rdms else None,
         active_2rdms=active_2rdms or None,
+        state_archive=state_archive,
     )
 
 
