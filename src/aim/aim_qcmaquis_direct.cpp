@@ -204,14 +204,14 @@ bool run_direct_aim_1c(
     if (hst == AIM_OK) {
       int32_t n_cps_h5 = 0;
       int32_t n_atoms_h5 = 0;
-      hst = aim_h5_run_project(
-          ctx,
-          opts.out_h5_path.c_str(),
-          opts.iqa_mode,
-          opts.populate_integrals,
-          &n_cps_h5,
-          &n_atoms_h5
-      );
+      if (opts.tol_energy_hartree > 0.0) {
+        hst = aim_ctx_set_param_f64(ctx, "basin.energy_tol", opts.tol_energy_hartree);
+      }
+      if (hst == AIM_OK) {
+        hst = aim_h5_run_project(
+            ctx, opts.out_h5_path.c_str(), opts.iqa_mode, opts.populate_integrals,
+            &n_cps_h5, &n_atoms_h5);
+      }
       rep.n_cps = n_cps_h5;
       rep.n_atoms = n_atoms_h5;
     }
@@ -512,6 +512,32 @@ extern "C" int32_t qcmaquis_aim_direct_run_h5(
   const int32_t st = aim_h5_run_project(
       ctx, h5_path, iqa_mode, populate_integrals, &n_cps, &n_atoms
   );
+  if (n_cps_out) *n_cps_out = n_cps;
+  if (n_atoms_out) *n_atoms_out = n_atoms;
+  aim_ctx_destroy(ctx);
+  return st;
+}
+
+extern "C" int32_t qcmaquis_aim_direct_run_h5_with_energy_tolerance(
+    const char* h5_path,
+    int32_t n_threads,
+    int32_t iqa_mode,
+    int32_t populate_integrals,
+    double tol_energy_hartree,
+    int32_t* n_cps_out,
+    int32_t* n_atoms_out
+) {
+  if (!h5_path || !(tol_energy_hartree > 0.0) || !std::isfinite(tol_energy_hartree))
+    return AIM_ERR_ARG;
+  aim_ctx* ctx = aim_ctx_create(AIM_EXEC_OPENMP, n_threads);
+  if (!ctx) return AIM_ERR_NOMEM;
+  int32_t n_cps = 0;
+  int32_t n_atoms = 0;
+  int32_t st = aim_ctx_set_param_f64(ctx, "basin.energy_tol", tol_energy_hartree);
+  if (st == AIM_OK) {
+    st = aim_h5_run_project(
+        ctx, h5_path, iqa_mode, populate_integrals, &n_cps, &n_atoms);
+  }
   if (n_cps_out) *n_cps_out = n_cps;
   if (n_atoms_out) *n_atoms_out = n_atoms;
   aim_ctx_destroy(ctx);

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -81,6 +82,13 @@ class DirectAimBridge:
                 ctypes.POINTER(ctypes.c_int32),
             ]
             lib.aim_h5_run_project.restype = ctypes.c_int32
+        if hasattr(lib, "aim_ctx_set_param_f64"):
+            lib.aim_ctx_set_param_f64.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.c_double,
+            ]
+            lib.aim_ctx_set_param_f64.restype = ctypes.c_int32
         if hasattr(lib, "aim_wfx_augment_from_h5"):
             lib.aim_wfx_augment_from_h5.argtypes = [
                 ctypes.c_char_p,
@@ -123,13 +131,33 @@ class DirectAimBridge:
         n_threads: int = 0,
         iqa_mode: int = AIM_H5_IQA_AUTO,
         populate_integrals: int = 1,
+        tol_energy_hartree: Optional[float] = None,
     ) -> Dict[str, int]:
+        if tol_energy_hartree is not None and (
+            not math.isfinite(float(tol_energy_hartree)) or float(tol_energy_hartree) <= 0.0
+        ):
+            raise ValueError("tol_energy_hartree must be positive and finite when provided")
         ctx = self._lib.aim_ctx_create(self.AIM_EXEC_OPENMP, int(n_threads))
         if not ctx:
             raise RuntimeError("aim_ctx_create returned NULL")
         try:
             n_cps = ctypes.c_int32(0)
             n_atoms = ctypes.c_int32(0)
+            if tol_energy_hartree is not None:
+                if not hasattr(self._lib, "aim_ctx_set_param_f64"):
+                    raise RuntimeError(
+                        "loaded libaim does not provide aim_ctx_set_param_f64, so the "
+                        "per-basin energy tolerance basin.energy_tol cannot be set"
+                    )
+                prc = int(
+                    self._lib.aim_ctx_set_param_f64(
+                        ctx, b"basin.energy_tol", float(tol_energy_hartree)
+                    )
+                )
+                if prc != 0:
+                    raise RuntimeError(
+                        f"aim_ctx_set_param_f64(basin.energy_tol) failed with status {prc}"
+                    )
             st = int(
                 self._lib.aim_h5_run_project(
                     ctx,

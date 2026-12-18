@@ -37,6 +37,7 @@ struct DirectAimOptions {
   int32_t n_rad = 64;
   int32_t iqa_mode = 2; /* AIM_H5_IQA_AUTO */
   int32_t populate_integrals = 1;
+  double tol_energy_hartree = 0.0; /* 0 = preserve AIM's existing default */
   int32_t max_cps = 512;
   std::string out_h5_path;
   std::string out_wfx_path;
@@ -109,6 +110,15 @@ int32_t qcmaquis_aim_direct_run_h5(
     int32_t n_threads,
     int32_t iqa_mode,
     int32_t populate_integrals,
+    int32_t* n_cps_out,
+    int32_t* n_atoms_out
+);
+int32_t qcmaquis_aim_direct_run_h5_with_energy_tolerance(
+    const char* h5_path,
+    int32_t n_threads,
+    int32_t iqa_mode,
+    int32_t populate_integrals,
+    double tol_energy_hartree,
     int32_t* n_cps_out,
     int32_t* n_atoms_out
 );
