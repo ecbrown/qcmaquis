@@ -158,9 +158,19 @@ if(QCMAQUIS_ENABLE_AIM_H5)
   add_definitions(-DQCMAQUIS_ENABLE_AIM_H5)
 endif()
 
-# Optional direct libaim 0.0.1 C17 bridge (OFF by default)
+# Optional direct bridge to AIM (0.0.2 or newer). It is ON when AIM_AMALGAMATION_DIR
+# names a hosted AIM bundle (the variable AIM's QC host build script passes to every
+# host) and OFF otherwise; see aim/CMakeLists.txt for how an AIM build is selected.
+set(AIM_AMALGAMATION_DIR "" CACHE PATH
+    "Directory containing the hosted AIM source aim.c and header aim.h")
+if(AIM_AMALGAMATION_DIR)
+  set(_qcmaquis_aim_direct_default ON)
+else()
+  set(_qcmaquis_aim_direct_default OFF)
+endif()
 option(QCMAQUIS_ENABLE_AIM_DIRECT
-       "Enable optional direct libaim 0.0.1 C17 bridge" OFF)
+       "Enable optional direct bridge to a selected AIM 0.0.2 build"
+       ${_qcmaquis_aim_direct_default})
 if(QCMAQUIS_ENABLE_AIM_DIRECT)
   add_definitions(-DQCMAQUIS_ENABLE_AIM_DIRECT)
 endif()
@@ -660,6 +670,11 @@ if(QCMAQUIS_TESTS)
 
   # Adds the tests
   add_subdirectory(tests)
+  if(QCMAQUIS_ENABLE_AIM_DIRECT)
+    add_test(NAME aim_direct_api_gate
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                     --target aim_direct_api_gate)
+  endif()
   add_test(NAME H2GroundState COMMAND testH2GroundState)
   add_test(NAME LihGroundAndExcited COMMAND testLiHGroundAndExcited)
   add_test(NAME FermiHubbard_RealSpace COMMAND test_FH_RealSpace)
