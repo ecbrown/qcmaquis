@@ -34,6 +34,13 @@ _TAB35: Tuple[Tuple[int, int, int], ...] = (
 )
 
 
+_ELEMENT_SYMBOLS = (
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr "
+    "Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg "
+    "Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og"
+).split()
+
+
 def lxyz_to_keith_type(lx: int, ly: int, lz: int) -> int:
     lx, ly, lz = int(lx), int(ly), int(lz)
     if lx < 0 or ly < 0 or lz < 0:
@@ -276,6 +283,13 @@ def _common_header(
     if multiplicity is not None and multiplicity > 0:
         parts.append(f"<Electronic Spin Multiplicity>\n {int(multiplicity)}\n</Electronic Spin Multiplicity>\n")
     parts.append(f"<Model>\n {model}\n</Model>\n")
+    z_int = [int(round(float(z))) for z in atomic_numbers]
+    if all(1 <= z <= len(_ELEMENT_SYMBOLS) for z in z_int):  # critic2 and Multiwfn require the names
+        parts.append(
+            "<Nuclear Names>\n"
+            + "".join(f" {_ELEMENT_SYMBOLS[z - 1]}{a + 1}\n" for a, z in enumerate(z_int))
+            + "</Nuclear Names>\n"
+        )
     parts.append(
         "<Atomic Numbers>\n"
         + "".join(f" {int(round(float(z)))}\n" for z in atomic_numbers)

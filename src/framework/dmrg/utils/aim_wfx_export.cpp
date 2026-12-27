@@ -44,6 +44,19 @@ double double_factorial_odd(int32_t k) {
   return v;
 }
 
+const char* const element_symbols[118] = {
+    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg",
+    "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr",
+    "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr",
+    "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd",
+    "In", "Sn", "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd",
+    "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf",
+    "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi", "Po",
+    "At", "Rn", "Fr", "Ra", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm",
+    "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs",
+    "Mt", "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og"
+};
+
 void emit_int_list(
     std::ostringstream& os, const char* tag, const std::vector<int32_t>& vals,
     int32_t shift = 0, int per_line = 10
@@ -204,6 +217,20 @@ void emit_common_geometry_header(
   }
   os << "<Model>\n " << model << "\n</Model>\n";
   if (!geom.atomic_numbers.empty()) {
+    // critic2 and Multiwfn require the names; a centre that is no element (a ghost) has none
+    bool elements = true;
+    for (int32_t a = 0; a < geom.n_atoms; ++a) {
+      const auto z = std::llround(geom.atomic_numbers[a]);
+      elements = elements && z >= 1 && z <= 118;
+    }
+    if (elements) {
+      os << "<Nuclear Names>\n";
+      for (int32_t a = 0; a < geom.n_atoms; ++a) {
+        os << " " << element_symbols[std::llround(geom.atomic_numbers[a]) - 1]
+           << (a + 1) << "\n";
+      }
+      os << "</Nuclear Names>\n";
+    }
     os << "<Atomic Numbers>\n";
     for (int32_t a = 0; a < geom.n_atoms; ++a) {
       os << " " << static_cast<int64_t>(std::llround(geom.atomic_numbers[a]))
