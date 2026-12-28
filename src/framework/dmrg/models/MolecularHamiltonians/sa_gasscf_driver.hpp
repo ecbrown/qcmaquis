@@ -154,16 +154,13 @@ inline std::vector<ScalarType> unpack_2rdm_dense_chemist(
     } else {
       // Scalar (SU2U1 / TwoU1) stores (p0, p1, p2, p3) for
       // <c^+_{p0} c^+_{p1} c_{p2} c_{p3}> -> chemist (p0, p3 | p1, p2).
+      // Only the four equal elements <p0+ p1+ p2 p3> = <p1+ p0+ p3 p2> =
+      // <p2+ p3+ p0 p1> = <p3+ p2+ p1 p0> are set; the images that also swap
+      // p2 and p3 are equal for two-electron singlets only.
       set_chem(p, s, q, r, v);
       set_chem(q, r, p, s, v);
       set_chem(s, p, r, q, vc);
       set_chem(r, q, s, p, vc);
-      if constexpr (std::is_same_v<ScalarType, double>) {
-        set_chem(p, r, q, s, v);
-        set_chem(q, s, p, r, v);
-        set_chem(r, p, s, q, v);
-        set_chem(s, q, r, p, v);
-      }
     }
   }
   return dm2;

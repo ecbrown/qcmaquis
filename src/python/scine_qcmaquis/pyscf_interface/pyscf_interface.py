@@ -784,6 +784,15 @@ class DMRGSAGASSCF:
         self.sa_rdm2: Optional[np.ndarray] = None
         self.root_rdm1: List[np.ndarray] = []
         self.root_rdm2: List[np.ndarray] = []
+        self.converged: bool = False
+        """True only when the macro-iterations met conv_tol and conv_tol_grad."""
+        self.n_macro_iterations: int = 0
+        self.energy_change: Optional[float] = None
+        """Change of the state-averaged energy in the last macro-iteration."""
+        self.gradient_norm: Optional[float] = None
+        """Norm of the orbital gradient of the last macro-iteration."""
+        self.mo_coeff_solved: Optional[np.ndarray] = None
+        """Orbitals the energies and RDMs of the last solve belong to."""
 
     def non_redundant_rotations(self) -> List[Tuple[int, int]]:
         n_mo = self.mo_coeff.shape[1]
@@ -861,6 +870,8 @@ class DMRGSAGASSCF:
             e_sa, dm2_sa = self.fcisolver.kernel(
                 h1_eff, eri_cas, self.ncas, self.nelecas, ecore=e_core
             )
+            self.mo_coeff_solved = np.array(self.mo_coeff, copy=True)
+            self.n_macro_iterations = it + 1
             self.e_tot = float(np.real(e_sa))
             self.e_states = list(self.fcisolver.root_energies)
             self.root_rdm1 = list(self.fcisolver.root_rdm1)
@@ -877,8 +888,12 @@ class DMRGSAGASSCF:
                 h1_mo, eri_mo, dm1_sa, dm2_sa
             )
             gnorm = float(np.linalg.norm(grad))
+            self.gradient_norm = gnorm
+            self.energy_change = abs(self.e_tot - e_prev) if it > 0 else None
             if it > 0 and abs(self.e_tot - e_prev) < self.conv_tol and gnorm < self.conv_tol_grad:
+                self.converged = True
                 break
+            self.converged = False
             e_prev = self.e_tot
 
             # Damped anti-Hermitian orbital update including inter-GAS rotations

@@ -38,23 +38,6 @@ bool write_aim_h5_prebo(
     std::string* err_out = nullptr
 );
 
-void maybe_export_aim_h5_from_env(
-    const std::string& tag,
-    int32_t n_orb,
-    double n_elec,
-    double energy_hartree,
-    const std::string& symmetry,
-    const std::vector<double>& rdm1_re,
-    const std::vector<double>& rdm1_im,
-    const std::vector<double>& rdm2_re,
-    const std::vector<double>& rdm2_im
-);
-
-void maybe_export_prebo_aim_h5_from_env(
-    const std::string& tag,
-    const AimPreBOWavefunction& prebo_wfn
-);
-
 }  // namespace aim_export
 }  // namespace maquis
 

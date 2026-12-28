@@ -1,6 +1,7 @@
 import os
+import re
 from pathlib import Path
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import h5py
@@ -28,6 +29,15 @@ from .utils.ci_coeffs import (
 )
 
 # pylint: enable=import-error
+
+
+_AIM_EXPORT_ENV_REFUSAL = (
+    "QCMAQUIS_AIM_EXPORT_DIR is set, but QCMaquis no longer writes AIM files from inside a run: it "
+    "does not know the molecule or the orbitals, and the files it wrote described placeholder atoms. "
+    "Unset the variable and export the finished state with QCMaquis.export_aim_wfx / export_aim_h5 or "
+    "scine_qcmaquis.aim_wfx_exporter.export_pyscf_dmrg_to_wfx, passing the PySCF molecule and the "
+    "orbitals the integrals were built from."
+)
 
 
 class QCMaquis:
@@ -69,6 +79,7 @@ class QCMaquis:
         "_num_basis",
         "_root_rdms",
         "_sa_weights",
+        "_root_files",
     )
 
     def __init__(self, model: str = "electronic", **kwargs) -> None:
@@ -98,6 +109,8 @@ class QCMaquis:
             """Assembly s1, s2 and mut inf from qcmaquis"""
             self._root_rdms: List[Tuple[Any, Any]] = []
             self._sa_weights: List[float] = [1.0]
+            self._root_files: List[Dict[str, Any]] = []
+            """Checkpoint, result file and settings of each root's run, for the evidence of an export."""
 
         elif model == "vibronic":
             self._elec_states = kwargs.get('elec_states', None)
@@ -254,6 +267,124 @@ class QCMaquis:
             sa2 += w * unpack_2rdm_dense_chemist(m2, norb, is_relativistic=is_rel)
         return sa1, sa2
 
+    def _root_file_record(self, root: int) -> Dict[str, Any]:
+        params = self._parameters.get_parameters_dict()
+        return {
+            "root": root,
+            "chkpfile": params.get("chkpfile"),
+            "resultfile": params.get("resultfile"),
+            "parameters": {k: params.get(k) for k in (
+                "symmetry", "irrep", "spin", "nelec", "L", "max_bond_dimension", "nsweeps", "conv_thresh",
+                "init_state", "optimization")},
+        }
+
+    def _set_root_result_file(self, root: int) -> None:
+        """Give each excited root its own result file, so one root's sweeps never mix with another's."""
+        current = self._parameters.get_parameters_dict().get("resultfile")
+        if current:
+            stem = str(current)[:-3] if str(current).endswith(".h5") else str(current)
+            stem = re.sub(r"\.root\d+$", "", stem)
+            self._parameters.set_result_path("%s.root%d.h5" % (stem, root))
+
+    def _root_energies(self, n_roots: int, energy_hartree: Optional[float],
+                       root_energies_hartree: Optional[List[float]]) -> List[float]:
+        """Total energy (inactive core included) of each root, never defaulting one root to another."""
+        if root_energies_hartree is not None:
+            energies = [float(e) for e in root_energies_hartree]
+        elif energy_hartree is not None:
+            if n_roots != 1:
+                raise ValueError("this run holds %d roots: pass root_energies_hartree, one total energy each" % n_roots)
+            energies = [float(energy_hartree)]
+        elif isinstance(self._energy, list):
+            energies = [float(np.real(e)) for e in self._energy]
+        else:
+            energies = [float(np.real(self._energy))]
+        if len(energies) != n_roots:
+            raise ValueError("%d energies for %d roots" % (len(energies), n_roots))
+        return energies
+
+    def _aim_export_inputs(
+        self,
+        mol: Any,
+        mo_coeff: Any,
+        n_core: int,
+        energy_hartree: Optional[float] = None,
+        root_energies_hartree: Optional[List[float]] = None,
+        selected_root: Optional[int] = None,
+        spin_sector: Optional[str] = None,
+    ):
+        """Roots of the finished run, with identities and run evidence, for an AIM export.
+
+        The export needs the molecule and the orbitals the integrals were built from:
+        a DMRG run knows neither, and exports without them described placeholder atoms.
+        """
+        if mol is None or mo_coeff is None:
+            raise ValueError(
+                "AIM export needs the PySCF molecule and the orbitals the integrals were built from; "
+                "a run without them cannot be exported (a placeholder molecule is never written)"
+            )
+        from .aim_operator_guard import refuse_unsupported_run
+        from .aim_run_evidence import lifecycle_from_run, run_record
+
+        params = self._parameters.get_parameters_dict()
+        run_option = getattr(getattr(self._dmrg, "_run_option", None), "value", None)
+        refuse_unsupported_run(params, run_option=run_option, transcorrelated=bool(self._transcorrelated))
+        norb = int(self._parameters.get("L"))
+        root_pairs = self.get_root_rdms()
+        n_roots = len(root_pairs)
+        energies = self._root_energies(n_roots, energy_hartree, root_energies_hartree)
+        selected = 0 if selected_root is None else int(selected_root)
+        if n_roots > 1 and selected_root is None:
+            raise ValueError("this run holds %d roots: name the one to analyse with selected_root" % n_roots)
+
+        spin2 = int(params.get("spin") or 0)
+        sym = str(params.get("symmetry") or "su2u1pg")
+        irrep = params.get("irrep")
+        symmetry_label = "%s irrep=%s" % (sym, irrep if irrep is not None else 0)
+        n_states_sa = int(params.get("sa_nstates") or 1)
+        ensemble = None
+        if n_states_sa > 1:
+            # the weights live in the parameters (the PySCF solver sets them there, not on this object)
+            raw = str(params.get("sa_weights") or "")
+            weights = [float(w) for w in raw.split(",") if w.strip()] or [float(w) for w in self._sa_weights]
+            if len(weights) != n_roots:
+                raise ValueError("%d state-average weights for %d roots" % (len(weights), n_roots))
+            ensemble = {
+                "id": 0,
+                "label": "QCMaquis state average, weights " + ",".join("%.6g" % w for w in weights),
+                "weights": weights,
+            }
+        states = []
+        for k, (m1, m2) in enumerate(root_pairs):
+            files = self._root_files[k] if k < len(self._root_files) else {}
+            record = run_record(files, files.get("parameters", {}))
+            identity = {
+                "state_id": k,
+                "native_root": k,
+                "root_index_base": 0,
+                "symmetry": symmetry_label,
+                "spin_sector": spin_sector or ("S=%g" % (spin2 / 2.0)),
+                "multiplicity": spin2 + 1,
+                "method": "QCMaquis DMRG",
+                "label": "QCMaquis root %d (0 is the ground state)" % k,
+                "energy_hartree": energies[k],
+            }
+            identity.update(lifecycle_from_run(record))
+            states.append({
+                "rdm1_act": unpack_1rdm_dense(m1, norb),
+                "rdm2_act_chem": unpack_2rdm_dense_chemist(m2, norb),
+                "energy_hartree": energies[k],
+                "identity": identity,
+                "run_evidence": record,
+            })
+        return {
+            "n_core": n_core,
+            "n_act": norb,
+            "states": states,
+            "selected_state": selected,
+            "ensemble": ensemble,
+        }
+
     def export_aim_wfx(
         self,
         path: str,
@@ -262,52 +393,25 @@ class QCMaquis:
         *,
         n_core: int = 0,
         energy_hartree: Optional[float] = None,
+        root_energies_hartree: Optional[List[float]] = None,
+        selected_root: Optional[int] = None,
+        mf: Optional[Any] = None,
+        reconstruct_full_pair: bool = False,
         title: str = "QCMaquis AIM-WFX-3.0",
+        model: Optional[str] = None,
     ):
-        """Export current wavefunction & RDMs to AIM-WFX-3.0 / PGA-WFX-2.0."""
-        from .aim_wfx_exporter import export_pyscf_dmrg_to_wfx, maybe_export_aim_wfx_from_env
+        """Export the roots of the finished run to AIM-WFX-3.0 (molecule and orbitals required).
 
-        norb = int(self._parameters.get("L"))
-        r1, r2 = self.get_state_averaged_1_and_2rdms(norb)
-        e_val = energy_hartree
-        if e_val is None:
-            e_raw = self._energy[0] if isinstance(self._energy, list) else self._energy
-            e_val = float(np.real(e_raw))
-        if mol is not None and mo_coeff is not None:
-            root_pairs = self.get_root_rdms()
-            sym = str(self._parameters.get("symmetry") or "")
-            is_rel = sym == "u1dg"
-            r1_roots = [unpack_1rdm_dense(a, norb, is_complex=is_rel) for a, _ in root_pairs]
-            r2_roots = [unpack_2rdm_dense_chemist(b, norb, is_relativistic=is_rel) for _, b in root_pairs]
-            return export_pyscf_dmrg_to_wfx(
-                path,
-                mol,
-                mo_coeff,
-                n_core=n_core,
-                n_act=norb,
-                rdm1_act=r1,
-                rdm2_act_chem=r2,
-                root_rdm1_act=r1_roots if len(r1_roots) > 1 else None,
-                root_rdm2_act_chem=r2_roots if len(r2_roots) > 1 else None,
-                energy_hartree=e_val,
-                title=title,
-            )
-        prev = os.environ.get("QCMAQUIS_AIM_EXPORT_DIR")
-        from pathlib import Path
+        Energies are total energies of the electronic problem the integrals defined, inactive core
+        included; the RDMs of every root must reproduce them (see aim_pyscf_state).
+        """
+        from .aim_wfx_exporter import export_pyscf_dmrg_to_wfx
 
-        out_p = Path(path)
-        os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = str(out_p.parent)
-        try:
-            nelec = float(self._parameters.get("nelec") or 0.0)
-            sym = str(self._parameters.get("symmetry") or "su2u1pg")
-            return maybe_export_aim_wfx_from_env(
-                out_p.stem, norb, nelec, e_val, sym, rdm1=r1, rdm2=r2
-            )
-        finally:
-            if prev is None:
-                os.environ.pop("QCMAQUIS_AIM_EXPORT_DIR", None)
-            else:
-                os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = prev
+        inputs = self._aim_export_inputs(
+            mol, mo_coeff, n_core, energy_hartree, root_energies_hartree, selected_root)
+        return export_pyscf_dmrg_to_wfx(
+            path, mol, mo_coeff, mf=mf, reconstruct_full_pair=reconstruct_full_pair, title=title, model=model,
+            **inputs)
 
     def export_aim_h5(
         self,
@@ -317,52 +421,21 @@ class QCMaquis:
         *,
         n_core: int = 0,
         energy_hartree: Optional[float] = None,
+        root_energies_hartree: Optional[List[float]] = None,
+        selected_root: Optional[int] = None,
+        mf: Optional[Any] = None,
+        reconstruct_full_pair: bool = False,
         title: str = "QCMaquis AIM HDF5",
+        model: Optional[str] = None,
     ):
-        """Export current wavefunction & RDMs to 14-group V110 AIM HDF5."""
-        from .aim_h5_exporter import export_pyscf_dmrg_to_aimh5, maybe_export_aim_h5_from_env
+        """Export the roots of the finished run to AIM-H5 (molecule and orbitals required)."""
+        from .aim_h5_exporter import export_pyscf_dmrg_to_aimh5
 
-        norb = int(self._parameters.get("L"))
-        r1, r2 = self.get_state_averaged_1_and_2rdms(norb)
-        e_val = energy_hartree
-        if e_val is None:
-            e_raw = self._energy[0] if isinstance(self._energy, list) else self._energy
-            e_val = float(np.real(e_raw))
-        if mol is not None and mo_coeff is not None:
-            root_pairs = self.get_root_rdms()
-            sym = str(self._parameters.get("symmetry") or "")
-            is_rel = sym == "u1dg"
-            r1_roots = [unpack_1rdm_dense(a, norb, is_complex=is_rel) for a, _ in root_pairs]
-            r2_roots = [unpack_2rdm_dense_chemist(b, norb, is_relativistic=is_rel) for _, b in root_pairs]
-            return export_pyscf_dmrg_to_aimh5(
-                path,
-                mol,
-                mo_coeff,
-                n_core=n_core,
-                n_act=norb,
-                rdm1_act=r1,
-                rdm2_act_chem=r2,
-                root_rdm1_act=r1_roots if len(r1_roots) > 1 else None,
-                root_rdm2_act_chem=r2_roots if len(r2_roots) > 1 else None,
-                energy_hartree=e_val,
-                title=title,
-            )
-        prev = os.environ.get("QCMAQUIS_AIM_EXPORT_DIR")
-        from pathlib import Path
-
-        out_p = Path(path)
-        os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = str(out_p.parent)
-        try:
-            nelec = float(self._parameters.get("nelec") or 0.0)
-            sym = str(self._parameters.get("symmetry") or "su2u1pg")
-            return maybe_export_aim_h5_from_env(
-                out_p.stem, norb, nelec, e_val, sym, rdm1=r1, rdm2=r2
-            )
-        finally:
-            if prev is None:
-                os.environ.pop("QCMAQUIS_AIM_EXPORT_DIR", None)
-            else:
-                os.environ["QCMAQUIS_AIM_EXPORT_DIR"] = prev
+        inputs = self._aim_export_inputs(
+            mol, mo_coeff, n_core, energy_hartree, root_energies_hartree, selected_root)
+        return export_pyscf_dmrg_to_aimh5(
+            path, mol, mo_coeff, mf=mf, reconstruct_full_pair=reconstruct_full_pair, title=title, model=model,
+            **inputs)
 
     def set_transcorrelation(self):
         """Enable transcorrelation.
@@ -552,6 +625,9 @@ class QCMaquis:
             Flag to enable Fiedler ordering
         """
 
+        if os.environ.get("QCMAQUIS_AIM_EXPORT_DIR", "").strip():
+            raise RuntimeError(_AIM_EXPORT_ENV_REFUSAL)
+
         # excited states
         if n_states is not None:
             # start with ground state
@@ -607,6 +683,7 @@ class QCMaquis:
 
         self._dmrg.run()
         self._root_rdms = []
+        self._root_files = [self._root_file_record(0)]
         collect_rdms = bool(
             self._orbital_optimization
             or self._parameters.get("MEASURE[1rdm]")
@@ -623,10 +700,12 @@ class QCMaquis:
             for state in range(1, n_states):
                 self._parameters.set_system(n_orbitals, n_electrons, spin)
                 self._parameters.set_excited_states_ortho(state)
+                self._set_root_result_file(state)
                 self._dmrg.set_parameters(self._parameters)
                 if "integral_file" not in self._parameters.get_parameters_dict():
                     self._dmrg.set_integrals(self._integral_map)
                 self._dmrg.run()
+                self._root_files.append(self._root_file_record(state))
                 self._energy.append(self._dmrg.get_energy())
                 if collect_rdms:
                     r1 = self._dmrg.onerdm() if self._parameters.get("MEASURE[1rdm]") else ([[0, 0]], [0.0])
@@ -634,69 +713,6 @@ class QCMaquis:
                     self._root_rdms.append((r1, r2))
         else:
             self._energy = self._dmrg.get_energy()
-
-        if os.environ.get("QCMAQUIS_AIM_EXPORT_DIR", "").strip():
-            from .aim_h5_exporter import maybe_export_aim_h5_from_env, write_aim_h5_prebo
-            from .aim_wfx_exporter import (
-                cartesian_gto_norm,
-                maybe_export_aim_wfx_from_env,
-                write_aim_wfx_prebo,
-            )
-
-            sym = str(self._parameters.get("symmetry") or "su2u1pg")
-            tag = str(self._parameters.get_result_path() or "qcmaquis")
-            if sym == "nu1" and "PreBO_OrbitalVector" in self._parameters.get_parameters_dict():
-                orb_vec = [int(x) for x in str(self._parameters.get("PreBO_OrbitalVector")).split()]
-                part_vec = [int(x) for x in str(self._parameters.get("PreBO_ParticleTypeVector")).split()]
-                fb_vec = [int(x) for x in str(self._parameters.get("PreBO_FermionOrBosonVector")).split()]
-                sym_str = str(self._parameters.get("PreBO_SpeciesSymbols") or "")
-                sym_list = [s.strip() for s in sym_str.split(",") if s.strip()]
-                n_s = cartesian_gto_norm(1.0, 0, 0, 0)
-                species_payload = []
-                for s_idx, (np_s, fb_s, no_s) in enumerate(zip(part_vec, fb_vec, orb_vec)):
-                    coords = np.zeros((no_s, 3), dtype=np.float64)
-                    coords[:, 2] = np.arange(no_s, dtype=np.float64) * 100.0
-                    c_mo = np.eye(no_s, dtype=np.float64) * n_s
-                    species_payload.append({
-                        "symbol": sym_list[s_idx] if s_idx < len(sym_list) else ("e-" if s_idx == 0 else f"sp_{s_idx}"),
-                        "mass_me": 1.0 if s_idx == 0 else 1836.15267343,
-                        "charge": -1.0 if s_idx == 0 else 1.0,
-                        "spin": 0.5 if fb_s else 1.0,
-                        "statistics": "FERMION" if fb_s else "BOSON",
-                        "n_particles": float(np_s),
-                        "coords_bohr": coords,
-                        "lxyz": np.zeros((no_s, 3), dtype=np.int32),
-                        "exponents": np.ones(no_s, dtype=np.float64),
-                        "rdm1": np.eye(no_s, dtype=np.float64) * (float(np_s) / max(1, no_s)),
-                        "mo_prim_coeffs": c_mo,
-                    })
-                safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in tag).strip("_") or "qcmaquis_prebo"
-                exp_dir = Path(os.environ["QCMAQUIS_AIM_EXPORT_DIR"])
-                write_aim_wfx_prebo(exp_dir / f"{safe}.wfx", species=species_payload)
-                write_aim_h5_prebo(exp_dir / f"{safe}.h5", species=species_payload)
-            else:
-                r1_exp = r2_exp = None
-                if self._parameters.get("MEASURE[1rdm]") or self._parameters.get("MEASURE[2rdm]"):
-                    r1_exp, r2_exp = self.get_state_averaged_1_and_2rdms(n_orbitals)
-                e_val = self._energy[0] if isinstance(self._energy, list) else self._energy
-                maybe_export_aim_wfx_from_env(
-                    tag,
-                    n_orbitals,
-                    float(n_electrons),
-                    float(np.real(e_val)),
-                    sym,
-                    rdm1=r1_exp,
-                    rdm2=r2_exp,
-                )
-                maybe_export_aim_h5_from_env(
-                    tag,
-                    n_orbitals,
-                    float(n_electrons),
-                    float(np.real(e_val)),
-                    sym,
-                    rdm1=r1_exp,
-                    rdm2=r2_exp,
-                )
 
     def evolve(self, t_step = 1, n_steps = 25, t_units = "fs", bond_dimension=20):
         """Evolve.
@@ -990,12 +1006,13 @@ def unpack_2rdm_dense_chemist(
             dm2[s, p, q, r] = -vc
             dm2[q, r, s, p] = -vc
         else:
+            # QCMaquis measures one representative of the four equal elements
+            # <p+ q+ r s> = <q+ p+ s r> = <r+ s+ p q> = <s+ r+ q p> of the
+            # spin-summed 2-RDM; <p+ q+ r s> belongs to chemist (p,s|q,r). Nothing
+            # else is implied: the pair that also swaps r and s only agrees for
+            # two-electron singlets.
             dm2[p, s, q, r] = val
             dm2[q, r, p, s] = val
             dm2[s, p, r, q] = val
             dm2[r, q, s, p] = val
-            dm2[p, r, q, s] = val
-            dm2[q, s, p, r] = val
-            dm2[r, p, s, q] = val
-            dm2[s, q, r, p] = val
     return dm2

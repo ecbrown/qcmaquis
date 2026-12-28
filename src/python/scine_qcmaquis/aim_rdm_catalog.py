@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -43,87 +43,176 @@ def _lifecycle_metadata(state_identity: Mapping[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def build_scalar_state_archive(
-    state_identity: Mapping[str, Any],
-    *,
-    mo_primitive_coeffs: np.ndarray,
-    rdm1_full: np.ndarray,
-    rdm2_active_chemist: np.ndarray,
-    active_mo_indices_0based: Sequence[int],
-    n_electrons: float,
-) -> Dict[str, Any]:
-    """Bind one explicitly identified scalar root to its 1- and 2-RDM blocks.
+STATE_TEXT_CAP = 127  # bytes AIM keeps of a state text field (AIM_WFX_STATE_TEXT_CAP is 128 with the terminator)
 
-    The legacy QCMaquis block ordinals are one-based; this archive uses the
-    same ordinal while carrying a separate stable, file-local ``state_id``.
-    """
+COVERAGE_AVAILABLE = "AVAILABLE"
+COVERAGE_ACTIVE_SPACE_ONLY = "ACTIVE_SPACE_ONLY"
+COVERAGE_NOT_EXPORTED = "NOT_EXPORTED"
+COVERAGE_NOT_APPLICABLE = "NOT_APPLICABLE"
+
+
+def _check_text(name: str, value: str) -> str:
+    if len(value.encode("utf-8")) > STATE_TEXT_CAP:
+        raise ValueError(f"state field {name} exceeds {STATE_TEXT_CAP} bytes; put the detail in the coverage reason")
+    return value
+
+
+def _state_record(identity: Mapping[str, Any]) -> Dict[str, Any]:
     required = ("state_id", "native_root", "root_index_base", "symmetry", "spin_sector")
-    missing = [key for key in required if key not in state_identity]
+    missing = [key for key in required if key not in identity]
     if missing:
         raise ValueError(f"state identity is missing required fields: {', '.join(missing)}")
-
-    state_id = int(state_identity["state_id"])
-    native_root = int(state_identity["native_root"])
-    root_index_base = int(state_identity["root_index_base"])
-    symmetry = str(state_identity["symmetry"]).strip()
-    spin_sector = str(state_identity["spin_sector"]).strip()
+    state_id = int(identity["state_id"])
+    native_root = int(identity["native_root"])
+    root_index_base = int(identity["root_index_base"])
+    symmetry = str(identity["symmetry"]).strip()
+    spin_sector = str(identity["spin_sector"]).strip()
     if state_id < 0 or root_index_base not in (0, 1) or native_root < root_index_base:
         raise ValueError("state identity has an invalid id or native root convention")
     if not symmetry or not spin_sector:
         raise ValueError("resolved QCMaquis state identity requires symmetry and spin sector")
-
-    coeff = np.asarray(mo_primitive_coeffs, dtype=np.float64)
-    dm1 = np.asarray(rdm1_full, dtype=np.float64)
-    dm2 = np.asarray(rdm2_active_chemist, dtype=np.float64)
-    active = np.asarray(active_mo_indices_0based, dtype=np.int64).reshape(-1)
-    if coeff.ndim != 2 or dm1.shape != (coeff.shape[0], coeff.shape[0]):
-        raise ValueError("state catalog requires full-space MO coefficients and a full-space 1-RDM")
-    if dm2.shape != (active.size, active.size, active.size, active.size) or active.size == 0:
-        raise ValueError("state catalog requires an active-space chemist-order 2-RDM")
-    if np.any(active < 0) or np.any(active >= coeff.shape[0]) or np.unique(active).size != active.size:
-        raise ValueError("state catalog active MO map is invalid")
-    if not np.isfinite(n_electrons) or n_electrons < 0.0:
-        raise ValueError("state catalog electron count must be finite and nonnegative")
-
-    full_two_rdm = active.size == coeff.shape[0] and np.array_equal(active, np.arange(coeff.shape[0]))
-    active_basis_id = "mo_basis" if full_two_rdm else f"active_mo_basis_{state_id}"
+    has_weight = "ensemble_weight" in identity
     state = {
         "state_id": state_id,
-        "producer": str(state_identity.get("producer", "QCMaquis")),
-        "method": str(state_identity.get("method", "DMRG-SCF")),
+        "producer": _check_text("producer", str(identity.get("producer", "QCMaquis"))),
+        "method": _check_text("method", str(identity.get("method", "DMRG-SCF"))),
         "has_native_root": 1,
         "native_root": native_root,
         "root_index_base": root_index_base,
         "root_resolved": 1,
-        "has_ensemble_id": 0,
-        "has_ensemble_member": 0,
-        "ensemble_member": 0,
-        "has_multiplicity": int("multiplicity" in state_identity),
-        "multiplicity": int(state_identity.get("multiplicity", 0)),
-        "has_spin_projection": int("spin_projection" in state_identity),
-        "spin_projection": float(state_identity.get("spin_projection", 0.0)),
-        "symmetry": symmetry,
-        "spin_sector": spin_sector,
-        "label": str(state_identity.get("label", "QCMaquis selected native root")),
-        "has_energy": int("energy_hartree" in state_identity),
-        "energy_hartree": float(state_identity.get("energy_hartree", 0.0)),
-        "has_ensemble_weight": 0,
-        "ensemble_weight": 0.0,
+        "has_ensemble_id": int("ensemble_id" in identity),
+        "ensemble_id": int(identity.get("ensemble_id", -1)),
+        "ensemble_label": _check_text("ensemble_label", str(identity.get("ensemble_label", ""))),
+        "has_ensemble_member": int("ensemble_member" in identity),
+        "ensemble_member": int(bool(identity.get("ensemble_member", False))),
+        "has_ensemble_weight": int(has_weight),
+        "ensemble_weight": float(identity.get("ensemble_weight", 0.0)),
+        "has_multiplicity": int("multiplicity" in identity),
+        "multiplicity": int(identity.get("multiplicity", 0)),
+        "has_spin_projection": int("spin_projection" in identity),
+        "spin_projection": float(identity.get("spin_projection", 0.0)),
+        "symmetry": _check_text("symmetry", symmetry),
+        "spin_sector": _check_text("spin_sector", spin_sector),
+        "label": _check_text("label", str(identity.get("label", "QCMaquis selected native root"))),
+        "data_status": _check_text("data_status", str(identity.get("data_status", ""))),
+        "has_energy": int("energy_hartree" in identity),
+        "energy_hartree": float(identity.get("energy_hartree", 0.0)),
     }
-    state.update(_lifecycle_metadata(state_identity))
+    state.update(_lifecycle_metadata(identity))
+    unresolved = [name for flag, name in (("has_solved", "solved"), ("has_converged", "convergence"))
+                  if not state[flag]]
+    if unresolved and not state["data_status"]:
+        state["data_status"] = _check_text("data_status", "no evidence of: " + ", ".join(unresolved))
     if state["has_energy"] and not np.isfinite(state["energy_hartree"]):
         raise ValueError("state energy must be finite")
     if state["has_multiplicity"] and state["multiplicity"] < 1:
         raise ValueError("state multiplicity must be positive")
     if state["converged"] and not state["solved"]:
         raise ValueError("a converged state must be solved")
+    if state["has_ensemble_id"] and state["ensemble_id"] < 0:
+        raise ValueError("ensemble id must be nonnegative")
+    if (state["has_ensemble_id"] or state["has_ensemble_weight"]) and not state["ensemble_member"]:
+        raise ValueError("an ensemble id or weight belongs to a member of the ensemble only")
+    if state["ensemble_member"] and not state["has_ensemble_id"]:
+        raise ValueError("an ensemble member needs an ensemble id")
+    if has_weight and not (np.isfinite(state["ensemble_weight"]) and state["ensemble_weight"] >= 0.0):
+        raise ValueError("ensemble weight must be finite and nonnegative (zero is a valid weight)")
+    return state
 
-    records = []
-    links = []
 
-    def add_record(record_id: int, rank: int, basis_id: str, values: np.ndarray,
+def _coverage_records(state_id: int, active_only: bool, n_core: int, n_active: int,
+                      reconstructed: bool = False) -> List[Dict[str, Any]]:
+    """One coverage record per rank and density kind the exporter does or does not carry."""
+    electron = "electron"
+    response = "a DMRG state has no orbital-response (Z-vector) density; the density is the unrelaxed one"
+    pair_reason = None
+    if reconstructed:
+        pair_reason = (
+            "the pair density over all exported orbitals is built from the %d doubly occupied inactive "
+            "orbitals as a closed determinant uncorrelated with the %d active orbitals, whose own 2-RDM is "
+            "exported; trace, contraction and the energy contraction were checked" % (n_core, n_active)
+        )
+    elif active_only:
+        pair_reason = (
+            "the 2-RDM covers the %d active orbitals; the %d inactive orbitals are doubly occupied in the "
+            "exported 1-RDM and uncorrelated with the active space, so the full pair density is a closed-shell "
+            "reconstruction that is not exported as a tensor" % (n_active, n_core)
+        )
+    rows = [
+        (1, "CI_UNRELAXED", COVERAGE_AVAILABLE, None),
+        (2, "CI_UNRELAXED", COVERAGE_ACTIVE_SPACE_ONLY if active_only else COVERAGE_AVAILABLE, pair_reason),
+        (3, "CI_UNRELAXED", COVERAGE_NOT_EXPORTED, "QCMaquis can measure the 3-RDM but this exporter does not write it"),
+        (4, "CI_UNRELAXED", COVERAGE_NOT_EXPORTED, "QCMaquis can measure the 4-RDM but this exporter does not write it"),
+        (1, "ZVEC_RELAXED", COVERAGE_NOT_APPLICABLE, response),
+        (2, "ZVEC_RELAXED", COVERAGE_NOT_APPLICABLE, response),
+    ]
+    return [
+        {
+            "state_id": state_id,
+            "rank": rank,
+            "species_by_leg": [electron] * rank,
+            "density_kind": kind,
+            "status": status,
+            "reason": reason,
+        }
+        for rank, kind, status, reason in rows
+    ]
+
+
+def build_state_archive(
+    states: Sequence[Mapping[str, Any]],
+    *,
+    mo_primitive_coeffs: np.ndarray,
+    active_mo_indices_0based: Sequence[int],
+    n_core: int,
+    n_electrons: float,
+) -> Dict[str, Any]:
+    """Bind every exported root to its 1- and 2-RDM blocks, with the coverage of what is not exported.
+
+    ``states`` holds one mapping per root: ``identity`` (the AIM state-catalog fields; see
+    ``_state_record``), ``rdm1_full`` (spin-summed 1-RDM over all exported MOs) and
+    ``rdm2_active_chemist`` (spin-summed 2-RDM over the active MOs, PySCF order); an optional
+    ``rdm2_full_chemist`` (the same over all exported MOs, from a verified reconstruction of the
+    inactive determinant) replaces the active-space tensor in the archive and makes the pair
+    density cover every exported orbital. The legacy
+    WFX block ordinal of root ``k`` is ``k + 1``, separate from the file-local ``state_id``.
+    """
+    if not states:
+        raise ValueError("state catalog needs at least one state")
+    coeff = np.asarray(mo_primitive_coeffs, dtype=np.float64)
+    active = np.asarray(active_mo_indices_0based, dtype=np.int64).reshape(-1)
+    n_mo = coeff.shape[0] if coeff.ndim == 2 else -1
+    if coeff.ndim != 2:
+        raise ValueError("state catalog requires full-space MO coefficients")
+    if active.size == 0 or np.any(active < 0) or np.any(active >= n_mo) or np.unique(active).size != active.size:
+        raise ValueError("state catalog active MO map is invalid")
+    if not np.isfinite(n_electrons) or n_electrons < 0.0:
+        raise ValueError("state catalog electron count must be finite and nonnegative")
+    full_two_rdm = active.size == n_mo and np.array_equal(active, np.arange(n_mo))
+    n_active_electrons = max(0.0, float(n_electrons) - 2.0 * int(n_core))
+
+    records: List[Dict[str, Any]] = []
+    links: List[Dict[str, Any]] = []
+    catalog: List[Dict[str, Any]] = []
+    coverage: List[Dict[str, Any]] = []
+    maps: List[Dict[str, Any]] = [{
+        "basis_id": "mo_basis",
+        "parent_basis_id": "primitive_basis",
+        "state_id": -1,
+        "n_parent_functions": int(coeff.shape[1]),
+        "n_functions": int(n_mo),
+        "coefficients_real": coeff.T.reshape(-1),
+        "coefficients_imag": None,
+        "active_to_parent": None,
+    }]
+    roots = [{"basis_id": "primitive_basis", "n_functions": int(coeff.shape[1])}]
+    seen_ids = set()
+    reconstructed_ids = set()
+    selected = 0
+
+    def add_record(state_id: int, ordinal: int, record_id: int, rank: int, basis_id: str, values: np.ndarray,
                    dimensions: Sequence[int], expected_trace: float,
-                   source_permutation: Optional[Sequence[int]] = None) -> None:
+                   source_permutation: Optional[Sequence[int]] = None, scope: Optional[str] = None) -> None:
         records.append({
             "record_id": record_id,
             "bra_state_id": state_id,
@@ -131,7 +220,7 @@ def build_scalar_state_archive(
             "rank": rank,
             "density_kind": "CI_UNRELAXED",
             "normalization": "particle_counting",
-            "basis_scope": "full" if rank == 1 or full_two_rdm else "active_space",
+            "basis_scope": scope or ("full" if rank == 1 or full_two_rdm else "active_space"),
             "representation": "real",
             "index_convention": "aim.rdm.normal_ordered.v1",
             "source_index_convention": "pyscf.chemist.pqrs" if source_permutation else None,
@@ -150,56 +239,93 @@ def build_scalar_state_archive(
             "state_id": state_id,
             "record_id": record_id,
             "rank": rank,
-            "wfx_ordinal": 1,
+            "wfx_ordinal": ordinal,
             "density_kind": "CI_UNRELAXED",
             "storage": "RDM_BLOCK",
         })
 
-    add_record(0, 1, "mo_basis", dm1, (coeff.shape[0], coeff.shape[0]), n_electrons)
-    n_active_electrons = max(0.0, float(n_electrons) - 2.0 * int(state_identity.get("n_core", 0)))
-    dm2_canonical = np.transpose(dm2, (0, 2, 1, 3))
-    add_record(
-        1,
-        2,
-        active_basis_id,
-        dm2_canonical,
-        (active.size,) * 4,
-        n_active_electrons * max(0.0, n_active_electrons - 1.0),
-        (0, 2, 1, 3),
-    )
-
-    roots = [{"basis_id": "primitive_basis", "n_functions": int(coeff.shape[1])}]
-    maps = [{
-        "basis_id": "mo_basis",
-        "parent_basis_id": "primitive_basis",
-        "state_id": -1,
-        "n_parent_functions": int(coeff.shape[1]),
-        "n_functions": int(coeff.shape[0]),
-        "coefficients_real": coeff.T.reshape(-1),
-        "coefficients_imag": None,
-        "active_to_parent": None,
-    }]
-    if not full_two_rdm:
-        active_coeff = coeff[active, :].T
-        maps.append({
-            "basis_id": active_basis_id,
-            "parent_basis_id": "mo_basis",
-            "state_id": state_id,
-            "n_parent_functions": int(coeff.shape[0]),
-            "n_functions": int(active.size),
-            "coefficients_real": active_coeff.reshape(-1),
-            "coefficients_imag": None,
-            "active_to_parent": active.astype(np.uint64),
-        })
-
+    for index, item in enumerate(states):
+        state = _state_record(item["identity"])
+        state_id = state["state_id"]
+        if state_id in seen_ids:
+            raise ValueError(f"state id {state_id} occurs twice in the catalog")
+        seen_ids.add(state_id)
+        selected += int(state["selected"])
+        dm1 = np.asarray(item["rdm1_full"], dtype=np.float64)
+        dm2 = np.asarray(item["rdm2_active_chemist"], dtype=np.float64)
+        if dm1.shape != (n_mo, n_mo):
+            raise ValueError("state catalog requires a full-space 1-RDM for every state")
+        if dm2.shape != (active.size,) * 4:
+            raise ValueError("state catalog requires an active-space chemist-order 2-RDM for every state")
+        active_basis_id = "mo_basis" if full_two_rdm else f"active_mo_basis_{state_id}"
+        ordinal = index + 1
+        full_pair = item.get("rdm2_full_chemist")
+        add_record(state_id, ordinal, 2 * index, 1, "mo_basis", dm1, (n_mo, n_mo), n_electrons)
+        if full_pair is not None and not full_two_rdm:
+            full_pair = np.asarray(full_pair, dtype=np.float64)
+            if full_pair.shape != (n_mo,) * 4:
+                raise ValueError("a reconstructed pair density must cover every exported orbital")
+            # chemist [p,q,r,s] = <p+ r+ s q> becomes the canonical axes [p,r,q,s]
+            add_record(state_id, ordinal, 2 * index + 1, 2, "mo_basis", np.transpose(full_pair, (0, 2, 1, 3)),
+                       (n_mo,) * 4, float(n_electrons) * max(0.0, float(n_electrons) - 1.0), (0, 2, 1, 3),
+                       scope="full")
+            reconstructed_ids.add(state_id)
+        else:
+            add_record(state_id, ordinal, 2 * index + 1, 2, active_basis_id, np.transpose(dm2, (0, 2, 1, 3)),
+                       (active.size,) * 4, n_active_electrons * max(0.0, n_active_electrons - 1.0), (0, 2, 1, 3))
+        if not full_two_rdm and state_id not in reconstructed_ids:
+            selection = np.zeros((n_mo, active.size), dtype=np.float64)
+            selection[active, np.arange(active.size)] = 1.0
+            maps.append({
+                "basis_id": active_basis_id,
+                "parent_basis_id": "mo_basis",
+                "state_id": state_id,
+                "n_parent_functions": int(n_mo),
+                "n_functions": int(active.size),
+                "coefficients_real": selection.reshape(-1),
+                "coefficients_imag": None,
+                "active_to_parent": active.astype(np.uint64),
+            })
+        catalog.append(state)
+        coverage.extend(_coverage_records(
+            state_id, not full_two_rdm and state_id not in reconstructed_ids, int(n_core), int(active.size),
+            reconstructed=state_id in reconstructed_ids))
+    if len(states) > 1 and selected != 1:
+        raise ValueError("a catalog of several states must select exactly one of them")
+    if selected > 1:
+        raise ValueError("at most one state can be selected")
     return {
-        "states": [state],
+        "states": catalog,
         "records": records,
         "links": links,
         "roots": roots,
         "maps": maps,
+        "coverage": coverage,
         "wfx_orbital_basis_id": "mo_basis",
     }
+
+
+def build_scalar_state_archive(
+    state_identity: Mapping[str, Any],
+    *,
+    mo_primitive_coeffs: np.ndarray,
+    rdm1_full: np.ndarray,
+    rdm2_active_chemist: np.ndarray,
+    active_mo_indices_0based: Sequence[int],
+    n_electrons: float,
+) -> Dict[str, Any]:
+    """Bind one explicitly identified scalar root to its 1- and 2-RDM blocks.
+
+    The legacy QCMaquis block ordinals are one-based; this archive uses the
+    same ordinal while carrying a separate stable, file-local ``state_id``.
+    """
+    return build_state_archive(
+        [{"identity": state_identity, "rdm1_full": rdm1_full, "rdm2_active_chemist": rdm2_active_chemist}],
+        mo_primitive_coeffs=mo_primitive_coeffs,
+        active_mo_indices_0based=active_mo_indices_0based,
+        n_core=int(state_identity.get("n_core", 0)),
+        n_electrons=n_electrons,
+    )
 
 
 def _tag(name: str, value: Any) -> str:
@@ -269,10 +395,18 @@ def state_archive_wfx_text(archive: Mapping[str, Any]) -> str:
         parts.append(_tag("AIM Has State Energy", state["has_energy"]))
         if state["has_energy"]:
             parts.append(_tag("AIM State Energy Hartree", f"{state['energy_hartree']:.17e}"))
-        for field, tag in (("has_ensemble_id", "AIM Has Ensemble ID"),
-                           ("has_ensemble_member", "AIM Has Ensemble Member"),
-                           ("has_ensemble_weight", "AIM Has Ensemble Weight")):
-            parts.append(_tag(tag, state[field]))
+        parts.append(_tag("AIM Has Ensemble ID", state["has_ensemble_id"]))
+        if state["has_ensemble_id"]:
+            parts.append(_tag("AIM Ensemble ID", state["ensemble_id"]))
+        parts.append(_tag("AIM Has Ensemble Member", state["has_ensemble_member"]))
+        if state["has_ensemble_member"]:
+            parts.append(_tag("AIM Ensemble Member", state["ensemble_member"]))
+        parts.append(_tag("AIM Has Ensemble Weight", state["has_ensemble_weight"]))
+        if state["has_ensemble_weight"]:
+            parts.append(_tag("AIM Ensemble Weight", f"{state['ensemble_weight']:.17e}"))
+        for field, tag in (("ensemble_label", "AIM Ensemble Label"), ("data_status", "AIM State Data Status")):
+            if state.get(field):
+                parts.append(_text_tag(tag, state[field]))
         parts.extend((_tag("AIM State Solved", state["solved"]),
                       _tag("AIM State Converged", state["converged"]),
                       _tag("AIM State Selected", state["selected"])))
@@ -357,6 +491,20 @@ def state_archive_wfx_text(archive: Mapping[str, Any]) -> str:
                       _real_tag("AIM RDM Real Values", record["real_values"]),
                       "</AIM RDM Tensor Block>\n"))
     parts.append("</AIM RDM Tensor Blocks>\n")
+
+    parts.append("<AIM RDM Coverage>\n")
+    for row in archive.get("coverage", ()):
+        parts.append("<AIM RDM Coverage Record>\n")
+        parts.extend((_tag("AIM State ID", row["state_id"]),
+                      _tag("AIM RDM Rank", row["rank"]),
+                      _text_tag("AIM Density Kind", row["density_kind"]),
+                      _text_tag("AIM RDM Coverage Status", row["status"])))
+        if row.get("reason"):
+            parts.append(_text_tag("AIM RDM Coverage Reason", row["reason"]))
+        for species in row["species_by_leg"]:
+            parts.append(_text_tag("AIM RDM Species Leg", species))
+        parts.append("</AIM RDM Coverage Record>\n")
+    parts.append("</AIM RDM Coverage>\n")
     return "".join(parts)
 
 
@@ -366,7 +514,7 @@ def write_state_archive_h5(rdm_group: Any, archive: Mapping[str, Any]) -> None:
     groups = {}
     for name, rows in (("state_catalog", archive["states"]), ("tensors", archive["records"]),
                        ("basis_roots", archive["roots"]), ("basis_maps", archive["maps"]),
-                       ("coverage", [])):
+                       ("coverage", archive.get("coverage", []))):
         group = rdm_group.create_group(name, track_order=True)
         group.attrs.create("record_count", np.int64(len(rows)), dtype=np.dtype("<i8"))
         groups[name] = group
@@ -395,8 +543,8 @@ def write_state_archive_h5(rdm_group: Any, archive: Mapping[str, Any]) -> None:
             _put_f64_scalar(group, "energy_hartree", state["energy_hartree"])
         if state["has_ensemble_weight"]:
             _put_f64_scalar(group, "ensemble_weight", state["ensemble_weight"])
-        for field in ("producer", "method", "symmetry", "spin_sector", "label",
-                      "solved_status", "solved_reason", "convergence_status",
+        for field in ("producer", "method", "symmetry", "spin_sector", "label", "ensemble_label",
+                      "data_status", "solved_status", "solved_reason", "convergence_status",
                       "convergence_reason", "selection_status", "selection_reason"):
             if state.get(field):
                 _put_str_scalar(group, field, state[field])
@@ -411,6 +559,20 @@ def write_state_archive_h5(rdm_group: Any, archive: Mapping[str, Any]) -> None:
             _put_i32_scalar(child, "wfx_ordinal", link["wfx_ordinal"])
             _put_str_scalar(child, "density_kind", link["density_kind"])
             _put_str_scalar(child, "storage", link["storage"])
+
+    for index, row in enumerate(archive.get("coverage", ())):
+        group = groups["coverage"].create_group(f"coverage_{index:020d}", track_order=True)
+        _put_i64_scalar(group, "state_id", row["state_id"])
+        _put_i64_scalar(group, "rank", row["rank"])
+        _put_i64_scalar(group, "species_count", len(row["species_by_leg"]))
+        _put_str_scalar(group, "density_kind", row["density_kind"])
+        _put_str_scalar(group, "status", row["status"])
+        if row.get("reason"):
+            _put_str_scalar(group, "reason", row["reason"])
+        for leg, species in enumerate(row["species_by_leg"]):
+            child = group.create_group(f"species_leg_{leg:020d}", track_order=True)
+            _put_i32_scalar(child, "leg_ordinal", leg)
+            _put_str_scalar(child, "species", species)
 
     for index, root in enumerate(archive["roots"]):
         group = groups["basis_roots"].create_group(f"root_{index:020d}", track_order=True)

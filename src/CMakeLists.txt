@@ -675,6 +675,21 @@ if(QCMAQUIS_TESTS)
              COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
                      --target aim_direct_api_gate)
   endif()
+  if(PYTHON_BINDINGS)
+    # The tests of the AIM exporters: unpackers, checks, guards, refusals, catalog and manifest.
+    # Each skips itself when PySCF is not installed.
+    set(_qcm_aim_python_tests
+        test_aim_rdm_unpack.py test_aim_rdm_checks.py test_aim_operator_guard.py
+        test_aim_export_state.py test_aim_export_refusals.py test_aim_run_evidence.py
+        test_aim_export_dmrg.py test_aim_export_run.py test_aim_rdm_catalog_lifecycle.py)
+    list(TRANSFORM _qcm_aim_python_tests PREPEND
+         ${CMAKE_CURRENT_SOURCE_DIR}/python/scine_qcmaquis/tests/)
+    add_test(NAME python_aim_export
+             COMMAND ${PYTHON_EXECUTABLE} -m pytest -p no:cacheprovider -q
+                     ${_qcm_aim_python_tests})
+    set_tests_properties(python_aim_export PROPERTIES ENVIRONMENT
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python:${CMAKE_CURRENT_BINARY_DIR};PYTHONDONTWRITEBYTECODE=1")
+  endif()
   add_test(NAME H2GroundState COMMAND testH2GroundState)
   add_test(NAME LihGroundAndExcited COMMAND testLiHGroundAndExcited)
   add_test(NAME FermiHubbard_RealSpace COMMAND test_FH_RealSpace)

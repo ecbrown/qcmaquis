@@ -8,6 +8,11 @@
 #define BOOST_TEST_MAIN
 
 #include <boost/test/included/unit_test.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <utility>
+#include <vector>
 #include "Fixtures/GASSCFFixture.h"
 #include "dmrg/models/lattice/lattice.h"
 #include "dmrg/models/model.h"
@@ -102,4 +107,181 @@ BOOST_FIXTURE_TEST_CASE(TestPreBOGASSCFIntersection, GASSCFFixture) {
   maquis::gas::accumulate_prebo_state_averaged_rdms(prebo_sa);
   BOOST_CHECK_CLOSE(prebo_sa.state_averaged_energy, -1.25, 1e-12);
   BOOST_CHECK_CLOSE(prebo_sa.sa_species[0].ea_2rdm[0], 2.5, 1e-12);
+}
+
+namespace {
+
+// Exact spin-summed 2-RDM of a real many-electron state in a small spin-orbital Fock space,
+// built by applying creation and annihilation operators. It does not depend on how QCMaquis
+// stores or unpacks the measured elements, so it is an independent reference for them.
+using Fock = std::vector<double>;
+
+int fock_sign_below(unsigned det, int i) {
+  int n = 0;
+  for (int k = 0; k < i; ++k) n += static_cast<int>((det >> k) & 1u);
+  return (n % 2) ? -1 : 1;
+}
+
+Fock fock_annihilate(const Fock& psi, int i) {
+  Fock out(psi.size(), 0.0);
+  for (unsigned d = 0; d < psi.size(); ++d) {
+    if (((d >> i) & 1u) && psi[d] != 0.0) out[d ^ (1u << i)] += fock_sign_below(d, i) * psi[d];
+  }
+  return out;
+}
+
+Fock fock_create(const Fock& psi, int i) {
+  Fock out(psi.size(), 0.0);
+  for (unsigned d = 0; d < psi.size(); ++d) {
+    if (!((d >> i) & 1u) && psi[d] != 0.0) out[d | (1u << i)] += fock_sign_below(d, i) * psi[d];
+  }
+  return out;
+}
+
+double fock_dot(const Fock& a, const Fock& b) {
+  double s = 0.0;
+  for (std::size_t k = 0; k < a.size(); ++k) s += a[k] * b[k];
+  return s;
+}
+
+void fock_add_scaled(Fock& target, const Fock& source, double c) {
+  for (std::size_t k = 0; k < target.size(); ++k) target[k] += c * source[k];
+}
+
+// Closed-shell determinant of n_occ doubly occupied orbitals; spin orbital 2 p + sigma.
+Fock fock_closed_shell(int norb, int n_occ) {
+  Fock psi(static_cast<std::size_t>(1) << (2 * norb), 0.0);
+  psi[(1u << (2 * n_occ)) - 1u] = 1.0;
+  return psi;
+}
+
+// Spin-adapted excitations of a closed-shell state.
+Fock fock_single_excitation(const Fock& psi, int from, int to) {  // E_to,from / sqrt(2)
+  Fock out(psi.size(), 0.0);
+  for (int sg = 0; sg < 2; ++sg) {
+    fock_add_scaled(out, fock_create(fock_annihilate(psi, 2 * from + sg), 2 * to + sg), 1.0 / std::sqrt(2.0));
+  }
+  return out;
+}
+
+Fock fock_double_excitation(const Fock& psi, int from, int to) {
+  return fock_create(fock_create(fock_annihilate(fock_annihilate(psi, 2 * from), 2 * from + 1), 2 * to + 1), 2 * to);
+}
+
+std::vector<double> fock_exact_rdm2(const Fock& psi, int n) {  // PySCF order <p+ r+ s q>
+  std::vector<double> g(static_cast<std::size_t>(n) * n * n * n, 0.0);
+  for (int p = 0; p < n; ++p)
+    for (int q = 0; q < n; ++q)
+      for (int r = 0; r < n; ++r)
+        for (int s = 0; s < n; ++s) {
+          double v = 0.0;
+          for (int sg = 0; sg < 2; ++sg)
+            for (int tau = 0; tau < 2; ++tau) {
+              const Fock bra = fock_annihilate(fock_annihilate(psi, 2 * p + sg), 2 * r + tau);
+              const Fock ket = fock_annihilate(fock_annihilate(psi, 2 * q + sg), 2 * s + tau);
+              v += fock_dot(bra, ket);
+            }
+          g[((static_cast<std::size_t>(p) * n + q) * n + r) * n + s] = v;
+        }
+  return g;
+}
+
+std::vector<double> fock_exact_rdm1(const Fock& psi, int n) {  // <q+ p>
+  std::vector<double> g(static_cast<std::size_t>(n) * n, 0.0);
+  for (int p = 0; p < n; ++p)
+    for (int q = 0; q < n; ++q)
+      for (int sg = 0; sg < 2; ++sg) {
+        g[static_cast<std::size_t>(p) * n + q] +=
+            fock_dot(fock_annihilate(psi, 2 * p + sg), fock_annihilate(psi, 2 * q + sg));
+      }
+  return g;
+}
+
+// The representatives QCMaquis measures (iterate_rdm_indices<F, 2>, bra == ket); tuple
+// (a,b,c,d) is <a+ b+ c d> = dm2[a,d,b,c] in the PySCF order.
+std::pair<std::vector<std::vector<int>>, std::vector<double>> measured_representatives(
+    const std::vector<double>& dm2, int n
+) {
+  const auto element = [&](int a, int b, int c, int d) {
+    return dm2[((static_cast<std::size_t>(a) * n + d) * n + b) * n + c];
+  };
+  std::pair<std::vector<std::vector<int>>, std::vector<double>> meas;
+  for (int p1 = 0; p1 < n; ++p1)
+    for (int p2 = p1; p2 < n; ++p2)
+      for (int p3 = p1; p3 < n; ++p3)
+        for (int p4 = p1; p4 < n; ++p4) {
+          if (((p1 == p2) && (p3 > p4)) || ((p1 == p3) && (p2 > p4)) ||
+              ((p1 == p4) && (p2 > p3))) {
+            continue;
+          }
+          const double v = element(p1, p2, p3, p4);
+          // the four equal elements the representative stands for
+          BOOST_REQUIRE_SMALL(v - element(p2, p1, p4, p3), 1e-13);
+          BOOST_REQUIRE_SMALL(v - element(p3, p4, p1, p2), 1e-13);
+          BOOST_REQUIRE_SMALL(v - element(p4, p3, p2, p1), 1e-13);
+          meas.first.push_back({p1, p2, p3, p4});
+          meas.second.push_back(v);
+        }
+  return meas;
+}
+
+double max_abs_difference(const std::vector<double>& a, const std::vector<double>& b) {
+  BOOST_REQUIRE_EQUAL(a.size(), b.size());
+  double m = 0.0;
+  for (std::size_t k = 0; k < a.size(); ++k) m = std::max(m, std::abs(a[k] - b[k]));
+  return m;
+}
+
+void check_unpack(const Fock& psi, int n, int n_electrons) {
+  const auto dm2 = fock_exact_rdm2(psi, n);
+  const auto dm1 = fock_exact_rdm1(psi, n);
+  double trace = 0.0;
+  for (int p = 0; p < n; ++p) trace += dm1[static_cast<std::size_t>(p) * n + p];
+  BOOST_CHECK_SMALL(trace - n_electrons, 1e-12);
+  const auto meas = measured_representatives(dm2, n);
+  const auto unpacked = maquis::gas::unpack_2rdm_dense_chemist<double>(n, meas);
+  BOOST_CHECK_SMALL(max_abs_difference(unpacked, dm2), 1e-13);
+}
+
+}  // namespace
+
+// The scalar unpacker sets the four equal elements of each measured representative and no
+// other element. An extra pair-swapped image is exact for two-electron singlets only; for a
+// closed-shell state of four or more electrons it changes the tensor while the trace and the
+// one-index contraction still pass, so the elements are compared one by one.
+BOOST_AUTO_TEST_CASE(TestUnpack2RdmFromMeasuredRepresentatives) {
+  // N = 2 reference
+  check_unpack(fock_closed_shell(3, 1), 3, 2);
+  // N = 4, closed-shell determinant and correlated singlets (double and single excitations)
+  check_unpack(fock_closed_shell(4, 2), 4, 4);
+  {
+    Fock psi = fock_closed_shell(3, 2);
+    const Fock ref = psi;
+    for (double& v : psi) v *= std::cos(0.35);
+    fock_add_scaled(psi, fock_double_excitation(ref, 1, 2), std::sin(0.35));
+    check_unpack(psi, 3, 4);
+  }
+  {
+    Fock psi = fock_closed_shell(4, 2);
+    const Fock ref = psi;
+    for (double& v : psi) v *= 0.8;
+    fock_add_scaled(psi, fock_double_excitation(ref, 1, 2), 0.3);
+    fock_add_scaled(psi, fock_single_excitation(ref, 1, 3), 0.4);
+    fock_add_scaled(psi, fock_double_excitation(ref, 0, 3), -0.2);
+    const double norm = std::sqrt(fock_dot(psi, psi));
+    for (double& v : psi) v /= norm;
+    check_unpack(psi, 4, 4);
+  }
+  // N = 6
+  check_unpack(fock_closed_shell(5, 3), 5, 6);
+  {
+    Fock psi = fock_closed_shell(4, 3);
+    const Fock ref = psi;
+    for (double& v : psi) v *= 0.9;
+    fock_add_scaled(psi, fock_double_excitation(ref, 2, 3), 0.35);
+    fock_add_scaled(psi, fock_single_excitation(ref, 1, 3), 0.2);
+    const double norm = std::sqrt(fock_dot(psi, psi));
+    for (double& v : psi) v /= norm;
+    check_unpack(psi, 4, 6);
+  }
 }

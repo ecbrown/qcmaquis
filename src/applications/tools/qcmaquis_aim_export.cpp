@@ -21,9 +21,17 @@ namespace {
 void print_usage(const char* prog) {
   std::cout
       << "Usage: " << prog
-      << " --mode <1c|4c|prebo> --out-wfx <path.wfx> [--out-h5 <path.h5>]\n"
+      << " --smoke-format --mode <1c|4c|prebo> --out-wfx <path.wfx> [--out-h5 <path.h5>]\n"
       << "       [--title <str>] [--nelec <float>] [--norb <int>] [--energy <float>]\n"
-      << "       [--help]\n";
+      << "       [--help]\n"
+      << "\n"
+      << "This tool writes files that exercise the AIM file writers only. The molecule in\n"
+      << "them is a placeholder (one hydrogen atom per orbital, 100 bohr apart, identity\n"
+      << "orbitals, uniform occupations) and has no relation to any calculation. It runs\n"
+      << "only with --smoke-format and marks its output as a format test. To export a\n"
+      << "DMRG state use scine_qcmaquis.aim_wfx_exporter.export_pyscf_dmrg_to_wfx or\n"
+      << "scine_qcmaquis.aim_h5_exporter.export_pyscf_dmrg_to_aimh5 with the PySCF\n"
+      << "molecule and the orbitals the integrals were built from.\n";
 }
 
 }  // namespace
@@ -33,6 +41,7 @@ int main(int argc, char** argv) {
   std::string out_wfx;
   std::string out_h5;
   std::string title = "QCMaquis AIM Export";
+  bool smoke_format = false;
   double nelec = 2.0;
   int32_t norb = 2;
   double energy = 0.0;
@@ -42,6 +51,8 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
       print_usage(argv[0]);
       return 0;
+    } else if (std::strcmp(argv[i], "--smoke-format") == 0) {
+      smoke_format = true;
     } else if (std::strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
       mode = argv[++i];
     } else if (std::strcmp(argv[i], "--out-wfx") == 0 && i + 1 < argc) {
@@ -63,6 +74,15 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
+
+  if (!smoke_format) {
+    std::cerr << "ERROR: qcmaquis_aim_export writes a placeholder molecule, not the state of a "
+                 "calculation, so it runs only with --smoke-format. Export a DMRG state with "
+                 "scine_qcmaquis.aim_wfx_exporter.export_pyscf_dmrg_to_wfx or "
+                 "scine_qcmaquis.aim_h5_exporter.export_pyscf_dmrg_to_aimh5.\n";
+    return 3;
+  }
+  title = "FORMAT SMOKE TEST, NOT A MOLECULE: " + title;
 
   if (out_wfx.empty() && out_h5.empty()) {
     print_usage(argv[0]);

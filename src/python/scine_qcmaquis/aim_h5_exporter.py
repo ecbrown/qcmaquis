@@ -9,18 +9,15 @@ Writes the exact aimh5 v1.0.0 schema matching libaim (aim_h5_wfx.c) for:
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import h5py
 import numpy as np
 
-from .aim_wfx_exporter import (
-    cartesian_gto_norm,
-    unfold_pyscf_mol_to_raw_primitives,
-)
-from .aim_rdm_catalog import build_scalar_state_archive, write_state_archive_h5
+from .aim_wfx_exporter import prebo_species_payload
+from .aim_pyscf_state import prepare_pyscf_dmrg_state
+from .aim_rdm_catalog import write_state_archive_h5
 
 
 AIM_C_AU = 137.035999084
@@ -156,8 +153,14 @@ def write_aim_h5_1c(
     active_2rdms: Optional[Sequence[Tuple[int, np.ndarray]]] = None,
     state_archive: Optional[Dict[str, Any]] = None,
     raw_wfx_text: Optional[str] = None,
+    native_energy_terms: Optional[Mapping[str, Any]] = None,
+    export_evidence_json: Optional[str] = None,
 ) -> Path:
-    """Write canonical 14-group V110 AIM HDF5 file for a 1c scalar wavefunction."""
+    """Write canonical 14-group V110 AIM HDF5 file for a 1c scalar wavefunction.
+
+    ``native_energy_terms`` is stored as /system/native_energy_terms (state, identity, names,
+    values_hartree), the layout AIM reads; see write_aim_wfx_1c.
+    """
     out_p = Path(path)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     coords = np.asarray(coords_bohr, dtype=np.float64).reshape(-1, 3)
@@ -195,6 +198,15 @@ def write_aim_h5_1c(
             _put_i32_scalar(g["system"], "n_beta_electrons", int(n_beta))
         if multiplicity > 0:
             _put_i32_scalar(g["system"], "multiplicity", int(multiplicity))
+        if native_energy_terms is not None:
+            gt = g["system"].create_group("native_energy_terms", track_order=True)
+            names = [str(n) for n, _ in native_energy_terms["terms"]]
+            if any(not n or len(n) >= 32 or any(ch.isspace() for ch in n) for n in names):
+                raise ValueError("energy term names must be tokens shorter than 32 characters")
+            _put_str_scalar(gt, "state", str(native_energy_terms.get("state", "")))
+            _put_str_scalar(gt, "identity", str(native_energy_terms.get("identity", "")))
+            _put_str_arr(gt, "names", names, 32)
+            _put_f64_arr(gt, "values_hartree", [float(v) for _, v in native_energy_terms["terms"]])
 
         _write_unrolled_prims(
             g["basis"], "electronic_scalar", prim_center_0based, prim_lxyz, prim_exponents
@@ -238,6 +250,9 @@ def write_aim_h5_1c(
 
         if state_archive is not None:
             write_state_archive_h5(g["rdm"], state_archive)
+
+        if export_evidence_json:
+            _put_str_scalar(g["metadata"], "qcmaquis_export_evidence", export_evidence_json)
 
         if raw_wfx_text:
             raw_b = np.frombuffer(raw_wfx_text.encode("utf-8"), dtype=np.uint8)
@@ -435,48 +450,9 @@ def export_prebo_sa_gasscf_to_aimh5(
     rdm_norm: str = "PARTICLE_COUNTING",
 ) -> Path:
     """Export PreBO-DMRG-SA-GASSCF species natural orbitals/1-RDMs and ea_2rdm into V110 HDF5."""
-    from .aim_wfx_exporter import cartesian_gto_norm
-
-    payload: List[Dict[str, Any]] = []
-    n_e_orb = int(species_specs[0]["n_mo"]) if species_specs else 0
-    for s_idx, sp in enumerate(species_specs):
-        dm1 = np.asarray(sa_rdm1[s_idx], dtype=np.float64)
-        n_prims = int(sp.get("n_prims", sp["n_mo"]))
-        coords = sp.get("coords_bohr")
-        if coords is None:
-            coords = np.zeros((n_prims, 3), dtype=np.float64)
-            coords[:, 2] = np.arange(n_prims, dtype=np.float64) * 100.0
-        lxyz = sp.get("lxyz")
-        if lxyz is None:
-            lxyz = np.zeros((n_prims, 3), dtype=np.int32)
-        exps = sp.get("exponents")
-        if exps is None:
-            exps = np.ones(n_prims, dtype=np.float64)
-        c_mo = sp.get("mo_prim_coeffs")
-        if c_mo is None:
-            n_s = cartesian_gto_norm(1.0, 0, 0, 0)
-            c_mo = np.eye(int(sp["n_mo"]), n_prims, dtype=np.float64) * n_s
-        entry: Dict[str, Any] = {
-            "symbol": sp.get("symbol", f"sp_{s_idx}"),
-            "mass_me": float(sp.get("mass_me", 1.0 if s_idx == 0 else 1836.15267343)),
-            "charge": float(sp.get("charge", -1.0 if s_idx == 0 else 1.0)),
-            "spin": float(sp.get("spin", 0.5)),
-            "statistics": "FERMION" if sp.get("is_fermion", True) else "BOSON",
-            "n_particles": float(sp["n_particles"]),
-            "coords_bohr": coords,
-            "lxyz": lxyz,
-            "exponents": exps,
-            "rdm1": dm1,
-            "mo_prim_coeffs": c_mo,
-        }
-        if sa_ea_2rdm and s_idx in sa_ea_2rdm:
-            entry["ea_n_e_orb"] = n_e_orb
-            entry["ea_n_sp_orb"] = int(sp["n_mo"])
-            entry["ea_2rdm"] = sa_ea_2rdm[s_idx]
-        payload.append(entry)
     return write_aim_h5_prebo(
         path,
-        species=payload,
+        species=prebo_species_payload(species_specs, sa_rdm1, sa_ea_2rdm),
         title=title,
         coordinate_frame=coordinate_frame,
         rdm_norm=rdm_norm,
@@ -492,150 +468,70 @@ def export_pyscf_dmrg_to_aimh5(
     n_act: Optional[int] = None,
     rdm1_act: Optional[np.ndarray] = None,
     rdm2_act_chem: Optional[np.ndarray] = None,
-    root_rdm1_act: Optional[Sequence[np.ndarray]] = None,
-    root_rdm2_act_chem: Optional[Sequence[np.ndarray]] = None,
     energy_hartree: Optional[float] = None,
     state_identity: Optional[Mapping[str, Any]] = None,
-    title: str = "QCMaquis DMRG-SCF AIM HDF5",
+    run_evidence: Optional[Mapping[str, Any]] = None,
+    states: Optional[Sequence[Mapping[str, Any]]] = None,
+    selected_state: Optional[int] = None,
+    ensemble: Optional[Mapping[str, Any]] = None,
+    mf: Optional[Any] = None,
+    reconstruct_full_pair: bool = False,
+    rdm_tolerance: float = 1e-8,
+    energy_tolerance: float = 1e-8,
+    model: Optional[str] = None,
+    title: str = "QCMaquis DMRG AIM HDF5",
 ) -> Path:
-    """Export PySCF + QCMaquis 1c DMRG/SA-GASSCF wavefunction into 14-group V110 AIM HDF5."""
-    mo_arr = np.asarray(mo_coeff, dtype=np.float64)
-    n_mo = mo_arr.shape[1]
-    n_act_use = (n_mo - n_core) if n_act is None else int(n_act)
-    n_occ_space = n_core + n_act_use
-    mo_occ_sub = mo_arr[:, :n_occ_space]
-    ctr0, _, lxyz, exps, mo_prim = unfold_pyscf_mol_to_raw_primitives(mol, mo_occ_sub)
+    """Export PySCF + QCMaquis 1c DMRG states into 14-group V110 AIM HDF5.
 
-    occ = np.zeros(n_occ_space, dtype=np.float64)
-    occ[:n_core] = 2.0
-    if rdm1_act is not None:
-        occ[n_core:n_occ_space] = np.clip(np.diag(np.asarray(rdm1_act, dtype=np.float64)), 0.0, 2.0)
+    The arguments are those of export_pyscf_dmrg_to_wfx; the RDMs are refused unless their
+    identities hold and their contraction with the integrals of ``mol`` reproduces the energy
+    of each state.
+    """
+    from .aim_run_evidence import evidence_json
 
-    state_1rdms: List[Tuple[int, str, np.ndarray]] = []
-    active_2rdms: List[Tuple[int, np.ndarray]] = []
-    if root_rdm1_act:
-        for st_idx, r1 in enumerate(root_rdm1_act, start=1):
-            full_1 = np.zeros((n_occ_space, n_occ_space), dtype=np.float64)
-            for i in range(n_core):
-                full_1[i, i] = 2.0
-            full_1[n_core:n_occ_space, n_core:n_occ_space] = np.asarray(r1, dtype=np.float64)
-            state_1rdms.append((st_idx, "CI_UNRELAXED", full_1))
-    elif rdm1_act is not None:
-        full_1 = np.zeros((n_occ_space, n_occ_space), dtype=np.float64)
-        for i in range(n_core):
-            full_1[i, i] = 2.0
-        full_1[n_core:n_occ_space, n_core:n_occ_space] = np.asarray(rdm1_act, dtype=np.float64)
-        state_1rdms.append((1, "CI_UNRELAXED", full_1))
-
-    if root_rdm2_act_chem:
-        for st_idx, r2 in enumerate(root_rdm2_act_chem, start=1):
-            active_2rdms.append((st_idx, np.asarray(r2, dtype=np.float64)))
-    elif rdm2_act_chem is not None:
-        active_2rdms.append((1, np.asarray(rdm2_act_chem, dtype=np.float64)))
-
-    state_archive = None
-    if state_identity is not None:
-        if len(state_1rdms) != 1 or len(active_2rdms) != 1 or not active_2rdms:
-            raise ValueError("exact QCMaquis state identity requires one matching 1- and 2-RDM block")
-        if state_1rdms[0][0] != active_2rdms[0][0] or state_1rdms[0][1] != "CI_UNRELAXED":
-            raise ValueError("exact QCMaquis state identity must match the CI_UNRELAXED rank-1/2 block")
-        identity = dict(state_identity)
-        identity["n_core"] = int(n_core)
-        state_archive = build_scalar_state_archive(
-            identity,
-            mo_primitive_coeffs=mo_prim,
-            rdm1_full=state_1rdms[0][2],
-            rdm2_active_chemist=active_2rdms[0][1],
-            active_mo_indices_0based=list(range(n_core, n_occ_space)),
-            n_electrons=float(mol.tot_electrons()),
-        )
-
-    n_elec = float(mol.tot_electrons())
-    spin = int(getattr(mol, "spin", 0))
+    state = prepare_pyscf_dmrg_state(
+        mol,
+        mo_coeff,
+        n_core=n_core,
+        n_act=n_act,
+        rdm1_act=rdm1_act,
+        rdm2_act_chem=rdm2_act_chem,
+        energy_hartree=energy_hartree,
+        state_identity=state_identity,
+        run_evidence=run_evidence,
+        states=states,
+        selected_state=selected_state,
+        ensemble=ensemble,
+        mf=mf,
+        reconstruct_full_pair=reconstruct_full_pair,
+        rdm_tolerance=rdm_tolerance,
+        energy_tolerance=energy_tolerance,
+    )
+    if model is None:
+        model = (state.state_archive["states"][0].get("method") if state.state_archive else None) or "DMRG"
     return write_aim_h5_1c(
         path,
-        atomic_numbers=[float(mol.atom_charge(a)) for a in range(mol.natm)],
-        nuclear_charges=[float(mol.atom_charge(a)) for a in range(mol.natm)],
-        coords_bohr=np.asarray(mol.atom_coords(unit="Bohr"), dtype=np.float64),
-        prim_center_0based=ctr0,
-        prim_lxyz=lxyz,
-        prim_exponents=exps,
-        mo_occ=occ,
-        mo_coeffs_re=mo_prim,
-        n_electrons=n_elec,
+        atomic_numbers=state.atomic_numbers,
+        nuclear_charges=state.nuclear_charges,
+        coords_bohr=state.coords_bohr,
+        prim_center_0based=state.prim_center_0based,
+        prim_lxyz=state.prim_lxyz,
+        prim_exponents=state.prim_exponents,
+        mo_occ=state.mo_occ,
+        mo_coeffs_re=state.mo_prim_coeffs,
+        n_electrons=state.n_electrons,
         title=title,
-        net_charge=float(getattr(mol, "charge", 0)),
-        n_alpha=int((round(n_elec) + spin) // 2),
-        n_beta=int((round(n_elec) - spin) // 2),
-        multiplicity=spin + 1,
-        energy_hartree=energy_hartree,
-        ext_mo_coeffs_re=mo_prim if state_1rdms else None,
-        state_1rdms=state_1rdms or None,
-        active_mo_indices_0based=list(range(n_core, n_occ_space)) if active_2rdms else None,
-        active_2rdms=active_2rdms or None,
-        state_archive=state_archive,
-    )
-
-
-def maybe_export_aim_h5_from_env(
-    tag: str,
-    n_orb: int,
-    n_elec: float,
-    energy_hartree: float,
-    symmetry: str,
-    rdm1: Optional[np.ndarray] = None,
-    rdm2: Optional[np.ndarray] = None,
-) -> Optional[Path]:
-    exp_dir = os.environ.get("QCMAQUIS_AIM_EXPORT_DIR", "").strip()
-    if not exp_dir or n_orb <= 0:
-        return None
-    safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in tag).strip("_") or "qcmaquis"
-    out_path = Path(exp_dir) / f"{safe}.h5"
-    coords = np.zeros((n_orb, 3), dtype=np.float64)
-    coords[:, 2] = np.arange(n_orb, dtype=np.float64) * 100.0
-    ctr0 = np.arange(n_orb, dtype=np.int32)
-    lxyz = np.zeros((n_orb, 3), dtype=np.int32)
-    exps = np.ones(n_orb, dtype=np.float64)
-    n_s = cartesian_gto_norm(1.0, 0, 0, 0)
-    if symmetry == "u1dg":
-        lab = np.zeros((n_orb, n_orb, 4), dtype=np.float64)
-        for s in range(n_orb):
-            lab[s, s, 0 if s % 2 == 0 else 2] = n_s
-        r1 = np.zeros((n_orb, n_orb), dtype=np.complex128) if rdm1 is None else np.asarray(rdm1, dtype=np.complex128)
-        k2 = [(1, "CI_UNRELAXED", np.asarray(rdm2).real, np.asarray(rdm2).imag)] if rdm2 is not None else None
-        return write_aim_h5_4c(
-            out_path,
-            atomic_numbers=np.ones(n_orb),
-            nuclear_charges=np.ones(n_orb),
-            coords_bohr=coords,
-            large_center_0based=ctr0,
-            large_lxyz=lxyz,
-            large_exponents=exps,
-            large_alpha_beta_re_im=lab,
-            n_electrons=n_elec,
-            energy_hartree=energy_hartree,
-            spinor_occ=np.real(np.diag(r1)),
-            kramers_1rdms=[(1, "CI_UNRELAXED", r1.real, r1.imag)],
-            active_spinor_map_0based=list(range(n_orb)) if k2 else None,
-            kramers_active_2rdms=k2,
-        )
-    mo_c = np.eye(n_orb, dtype=np.float64) * n_s
-    r1_real = np.zeros((n_orb, n_orb), dtype=np.float64) if rdm1 is None else np.real(rdm1)
-    a2 = [(1, np.real(rdm2))] if rdm2 is not None else None
-    return write_aim_h5_1c(
-        out_path,
-        atomic_numbers=np.ones(n_orb),
-        nuclear_charges=np.ones(n_orb),
-        coords_bohr=coords,
-        prim_center_0based=ctr0,
-        prim_lxyz=lxyz,
-        prim_exponents=exps,
-        mo_occ=np.diag(r1_real),
-        mo_coeffs_re=mo_c,
-        n_electrons=n_elec,
-        energy_hartree=energy_hartree,
-        ext_mo_coeffs_re=mo_c,
-        state_1rdms=[(1, "CI_UNRELAXED", r1_real)],
-        active_mo_indices_0based=list(range(n_orb)) if a2 else None,
-        active_2rdms=a2,
+        model=model,
+        net_charge=state.net_charge,
+        n_alpha=state.n_alpha,
+        n_beta=state.n_beta,
+        multiplicity=state.multiplicity,
+        energy_hartree=state.energy_hartree,
+        ext_mo_coeffs_re=state.mo_prim_coeffs if state.state_1rdms else None,
+        state_1rdms=state.state_1rdms or None,
+        active_mo_indices_0based=state.active_mo_indices_0based if state.active_2rdms else None,
+        active_2rdms=state.active_2rdms or None,
+        state_archive=state.state_archive,
+        native_energy_terms=state.native_energy_terms,
+        export_evidence_json=evidence_json(state.evidence),
     )
