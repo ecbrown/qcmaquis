@@ -80,6 +80,7 @@ class QCMaquis:
         "_root_rdms",
         "_sa_weights",
         "_root_files",
+        "_root_settings",
     )
 
     def __init__(self, model: str = "electronic", **kwargs) -> None:
@@ -111,6 +112,8 @@ class QCMaquis:
             self._sa_weights: List[float] = [1.0]
             self._root_files: List[Dict[str, Any]] = []
             """Checkpoint, result file and settings of each root's run, for the evidence of an export."""
+            self._root_settings: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None
+            """Settings before and after the last multi-root run, for the next run to undo."""
 
         elif model == "vibronic":
             self._elec_states = kwargs.get('elec_states', None)
@@ -277,6 +280,38 @@ class QCMaquis:
                 "symmetry", "irrep", "spin", "nelec", "L", "max_bond_dimension", "nsweeps", "conv_thresh",
                 "init_state", "optimization")},
         }
+
+    def _root_state(self) -> Dict[str, Any]:
+        """The settings a multi-root run rewrites, as they are now."""
+        values = self._parameters.get_parameters_dict()
+        state = {key: values.get(key) for key in ("chkpfile", "n_ortho_states", "ortho_states", "resultfile")}
+        state["checkpoint_path"] = self._parameters.get_checkpoint_path()
+        return state
+
+    def _undo_root_settings(self) -> None:
+        """Put back what the last multi-root run rewrote, except what the caller has changed since.
+
+        Such a run leaves its last root configured: the list of checkpoints, the states to stay orthogonal
+        to and that root's result file. Another run with these would be constrained against the earlier roots
+        and would write into the last root's file.
+        """
+        if not getattr(self, "_root_settings", None):
+            return
+        before, after = self._root_settings
+        self._root_settings = None
+        now = self._root_state()
+        for key, value in before.items():
+            if now[key] != after[key] or now[key] == value:
+                continue
+            if key == "checkpoint_path":
+                # set_checkpoint_path would set "chkpfile" as well, which is put back on its own.
+                self._parameters._checkpoint_path = value
+            elif value is None:
+                self._parameters.erase(key, verbose=False)
+            elif key == "resultfile":
+                self._parameters.set_result_path(value)
+            else:
+                self._parameters.set(key, value, verbose=False)
 
     def _set_root_result_file(self, root: int) -> None:
         """Give each excited root its own result file, so one root's sweeps never mix with another's."""
@@ -631,6 +666,9 @@ class QCMaquis:
         if os.environ.get("QCMAQUIS_AIM_EXPORT_DIR", "").strip():
             raise RuntimeError(_AIM_EXPORT_ENV_REFUSAL)
 
+        self._undo_root_settings()
+        before_roots = self._root_state()
+
         # excited states
         if n_states is not None:
             # start with ground state
@@ -704,6 +742,7 @@ class QCMaquis:
                 self._parameters.set_system(n_orbitals, n_electrons, spin)
                 self._parameters.set_excited_states_ortho(state)
                 self._set_root_result_file(state)
+                self._root_settings = (before_roots, self._root_state())
                 self._dmrg.set_parameters(self._parameters)
                 if "integral_file" not in self._parameters.get_parameters_dict():
                     self._dmrg.set_integrals(self._integral_map)
