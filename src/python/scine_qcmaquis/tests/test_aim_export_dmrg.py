@@ -77,6 +77,12 @@ def test_excited_roots_each_export_with_their_own_energy_and_selection(tmp_path,
     mol, mf, casci, solver = _dmrg_casci(tmp_path, monkeypatch, "H 0 0 -0.3707; H 0 0 0.3707", 2, (1, 1), n_states=2)
     energies = [float(np.real(e)) for e in solver.dmrg._energy]
     assert energies[1] > energies[0]
+    ref = mcscf.CASCI(mf, 2, (1, 1))
+    ref.fcisolver = fci.direct_spin0.FCI(mol)
+    ref.fcisolver.nroots = 2
+    e_ref = [float(e) for e in ref.kernel()[0]]
+    assert np.allclose(energies, e_ref, rtol=0.0, atol=1e-8)
+    assert abs(float(casci.e_tot) - np.mean(e_ref)) < 1e-8  # the state average, not a share of one root
     texts = []
     for k in (0, 1):
         path = solver.dmrg.export_aim_wfx(str(tmp_path / ("root%d.wfx" % k)), mol, mf.mo_coeff, n_core=0, mf=mf,

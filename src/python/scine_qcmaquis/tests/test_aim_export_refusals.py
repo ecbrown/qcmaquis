@@ -80,8 +80,14 @@ def test_prebo_species_data_is_never_guessed(field):
 def test_prebo_species_values_are_written_as_given(tmp_path):
     path = export_prebo_sa_gasscf_to_wfx(tmp_path / "prebo.wfx", [_species()], sa_rdm1=[np.eye(2)])
     text = path.read_text()
-    assert "3.67048296700000" in text  # the mass of the species as given, not a proton mass
-    assert "1.40000000000000" in text
+    # the numbers as given (not a proton mass, not centres 100 bohr apart)
+    assert _values(text, "Species Mass Me") == [3670.482967]
+    assert _values(text, "Species Primitive Centers") == [0.0, 0.0, 0.0, 0.0, 0.0, 1.4]
+
+
+def _values(text, tag):
+    block = text.split("<%s>\n" % tag, 1)[1].split("</%s>" % tag, 1)[0]
+    return [float(v) for v in block.split()]
 
 
 def test_prebo_species_shape_mismatch_is_refused():

@@ -565,7 +565,10 @@ class QCMaquis:
         """
         # try:
         self._dmrg._run_flag = True
-        self._energy = self._dmrg.get_energy()
+        # A multi-root run() leaves one energy per root. The engine holds only that of the last
+        # root it optimised, which must not replace them.
+        if not (isinstance(self._energy, list) and len(self._energy) > 1):
+            self._energy = self._dmrg.get_energy()
         # except:
 
         if self._energy == 0.0:
@@ -721,6 +724,7 @@ class QCMaquis:
         ----
         This function is responsible for (real time) time evolution
         """
+        self._energy = 0.0
         self._dmrg._run_option = RunOptions.EVOLVE
         self._parameters.set("max_bond_dimension", bond_dimension) #where to put this?
         self._parameters.set("resultfile", "res.h5") #check this functionality also
@@ -734,6 +738,7 @@ class QCMaquis:
     def run_vibrational(self, bond_dimension=20, nsweeps=15):
         self._parameters.set("max_bond_dimension", bond_dimension) #agian: is there a better place to put this?
         self._parameters.set("nsweeps", nsweeps) #same here
+        self._energy = 0.0
         self._dmrg.set_parameters_vibrational(self._parameters)
         self._dmrg.run()
 
@@ -811,6 +816,7 @@ class QCMaquis:
         spin : int
             Total spin of the system (2S)
         """
+        self._energy = 0.0
         self._parameters.set_system(norb, nelec, spin)
         print(checkpoint)
         self._parameters.set_checkpoint_path(checkpoint)

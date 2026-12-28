@@ -674,7 +674,7 @@ def prebo_species_payload(
     the first). A missing field is now an error naming it.
     """
     payload: List[Dict[str, Any]] = []
-    n_e_orb = int(species_specs[0]["n_mo"]) if species_specs else 0
+    n_e_orb = 0
     for s_idx, sp in enumerate(species_specs):
         missing = [k for k in _PREBO_SPECIES_REQUIRED if sp.get(k) is None]
         if missing:
@@ -683,6 +683,8 @@ def prebo_species_payload(
                 "mass, charge or spin" % (s_idx, sp.get("symbol", "?"), ", ".join(missing))
             )
         n_mo = int(sp["n_mo"])
+        if s_idx == 0:
+            n_e_orb = n_mo
         coords = np.asarray(sp["coords_bohr"], dtype=np.float64)
         n_prims = int(sp.get("n_prims", coords.shape[0]))
         lxyz = np.asarray(sp["lxyz"], dtype=np.int32)
