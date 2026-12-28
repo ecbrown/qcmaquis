@@ -816,6 +816,7 @@ def export_pyscf_dmrg_to_wfx(
         n_beta=state.n_beta,
         multiplicity=state.multiplicity,
         energy_hartree=state.energy_hartree,
+        virial_ratio=state.virial_ratio,
         ext_mo_coeffs_re=state.mo_prim_coeffs if state.state_1rdms else None,
         state_1rdms=state.state_1rdms or None,
         active_mo_indices_0based=state.active_mo_indices_0based if state.active_2rdms else None,

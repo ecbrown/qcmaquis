@@ -249,3 +249,18 @@ def test_a_root_outside_the_ensemble_stays_in_the_catalog_without_id_or_weight(t
     assert re.findall(r"<AIM Ensemble Weight>\n (\S+)", text) == ["1.00000000000000000e+00"]
     assert re.findall(r"<AIM Has Ensemble ID>\n (\d)", text) == ["1", "0"]
     assert text.count("<AIM State Identity Record>") == 2
+
+
+def test_export_writes_the_virial_ratio_of_the_selected_state(tmp_path):
+    mol, mf, mc, kw = _state("Li 0 0 0; H 0 0 1.6", 5, 2)  # one closed core orbital
+    assert kw["n_core"] == 1
+    # T from PySCF's own AO density of the CASCI state, not from the exported RDM
+    kinetic = float(np.einsum("ij,ji->", mc.make_rdm1(), mol.intor_symmetric("int1e_kin")))
+    reference = -(float(mc.e_tot) - kinetic) / kinetic
+    assert 1.9 < reference < 2.1
+    text = export_pyscf_dmrg_to_wfx(tmp_path / "lih.wfx", mol, mf.mo_coeff, **kw).read_text()
+    written = float(re.search(r"<Virial Ratio \(-V/T\)>\n (\S+)", text).group(1))
+    assert written == pytest.approx(reference, abs=1e-10)
+    h5 = export_pyscf_dmrg_to_aimh5(tmp_path / "lih.aimh5", mol, mf.mo_coeff, **kw)
+    with h5py.File(h5, "r") as handle:
+        assert float(handle["system/virial_ratio"][()]) == pytest.approx(reference, abs=1e-10)

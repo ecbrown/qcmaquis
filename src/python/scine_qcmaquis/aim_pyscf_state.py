@@ -62,6 +62,7 @@ class PyscfDmrgState:
     active_mo_indices_0based: List[int]
     state_archive: Optional[Dict[str, Any]]
     native_energy_terms: Optional[Dict[str, Any]] = None
+    virial_ratio: Optional[float] = None
     evidence: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -297,6 +298,14 @@ def prepare_pyscf_dmrg_state(
             ],
         }
 
+    virial_ratio = None
+    if states and sel_energy is not None:
+        # -V/T of the selected root, V = E - T, T from its 1-RDM and the nonrelativistic kinetic
+        # integrals (ECP and X2C inputs were refused by check_pyscf_operator)
+        kinetic_mo = mo_occ_sub.T @ mol.intor_symmetric("int1e_kin") @ mo_occ_sub
+        kinetic = float(np.einsum("ij,ij->", full_1rdms[selected], kinetic_mo))
+        virial_ratio = 1.0 - float(sel_energy) / kinetic
+
     return PyscfDmrgState(
         atomic_numbers=[float(mol.atom_charge(a)) for a in range(mol.natm)],
         nuclear_charges=[float(mol.atom_charge(a)) for a in range(mol.natm)],
@@ -317,6 +326,7 @@ def prepare_pyscf_dmrg_state(
         active_mo_indices_0based=active_mo_indices,
         state_archive=state_archive,
         native_energy_terms=native_terms,
+        virial_ratio=virial_ratio,
         evidence={
             "schema": EXPORT_EVIDENCE_SCHEMA,
             "operator": operator,
