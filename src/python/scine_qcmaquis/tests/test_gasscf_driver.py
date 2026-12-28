@@ -1,3 +1,5 @@
+import itertools
+
 import numpy as np
 import pytest
 
@@ -34,11 +36,22 @@ def test_sa_rdm_unpack_scalar_and_rel():
     dm1 = unpack_1rdm_dense(([[0, 0], [0, 1], [1, 1]], [1.5, 0.25, 0.5]), 2)
     assert np.allclose(dm1, [[1.5, 0.25], [0.25, 0.5]])
 
+    # Four-component: two electrons in four spinors with the fixed antisymmetric pair amplitude c.
+    # The chemist element (pq|rs) is <a+_p a+_r a_s a_q> = conj(c[p,r]) c[q,s]; give one
+    # representative of each set of symmetry partners and require the whole tensor back.
+    pairs = list(itertools.combinations(range(4), 2))
+    c = np.zeros((4, 4), dtype=complex)
+    for k, (p, r) in enumerate(pairs):
+        c[p, r] = (1.0 + 0.3 * k) * np.exp(0.7j * (k + 1))
+        c[r, p] = -c[p, r]
+    c /= np.sqrt(np.sum(np.abs(c) ** 2) / 2.0)
+    exact = np.einsum("pr,qs->pqrs", c.conj(), c)
+    labels = [(p, q, r, s) for i, (p, r) in enumerate(pairs) for (q, s) in pairs[i:]]
     dm2_rel = unpack_2rdm_dense_chemist(
-        ([[0, 0, 1, 1]], [0.5 + 0.25j]), 2, is_relativistic=True
+        (labels, [exact[label] for label in labels]), 4, is_relativistic=True
     )
-    assert np.isclose(dm2_rel[0, 0, 1, 1], 0.5 + 0.25j)
-    assert np.isclose(dm2_rel[0, 1, 1, 0], -(0.5 + 0.25j))
+    assert np.abs(exact.imag).max() > 0.1
+    assert np.allclose(dm2_rel, exact, rtol=0.0, atol=1e-13)
 
 
 def test_prebo_sa_gasscf_multicomponent_config_and_ea_2rdm():
