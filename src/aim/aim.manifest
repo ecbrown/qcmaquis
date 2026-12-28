@@ -1,0 +1,8 @@
+# aim hosted bundle, vendored by tools/vendor_hosted_aim.sh; check it with: vendor_hosted_aim.sh --verify <this directory>
+aim_version=1.2.0
+aim_int_model=ILP64
+aim_source_commit=9516176b24e858be95f9ac6aad44f87714f9d4fc
+aim_source_tree=clean
+5f4dea32f44994136149ad5c483917fe96f594e798e90f985064023db9dbe56f  aim.c
+c53a169a159ffb23fb0c7ca59dd8041f9d3798fa94819d4f9ab395da46b0597f  aim.h
+6bca793eb61f4efe3a513a03e0e7425c66a05d168228e818829e983a825afb17  aim.LICENSE
