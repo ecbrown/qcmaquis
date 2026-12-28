@@ -2,16 +2,17 @@ import os
 import shutil
 from sys import prefix
 import tempfile
+import weakref
 
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 from itertools import permutations
 
 import numpy as np
-import scipy.linalg
 import pyscf
 
 from scine_qcmaquis import QCMaquis
 from scine_qcmaquis.dmrg_wrapper import ParametersWrapper
+from scine_qcmaquis.parameters_wrapper import refuse_gas_restriction
 from scine_qcmaquis.maquis_dmrg import unpack_1rdm_dense, unpack_2rdm_dense_chemist
 
 
@@ -102,6 +103,8 @@ class DMRGSolver:
         """Path for qcmaquis dumps."""
         self.parameters = ParametersWrapper()
         """QCMaquis parameter handler"""
+        self._root_dir: Optional[Tuple[Any, str]] = None
+        """Folder holding the files of the last state-averaged solve, with a weak reference to its maker."""
 
         # dont change this
         self._dmrgscf = False
@@ -439,7 +442,10 @@ class DMRGSolver:
         self.dmrg = QCMaquis()
         # onerdm is required for pyscf
         self.parameters.set_orbital_optimization()
-        if self.gas_spaces is not None and self.gas_min is not None and self.gas_max is not None:
+        gas = (self.gas_spaces, self.gas_min, self.gas_max)
+        if any(value is not None for value in gas):
+            if any(value is None for value in gas):
+                raise ValueError("DMRGSolver: gas_spaces, gas_min and gas_max are set together")
             self.parameters.set_gas_subspaces(
                 self.gas_spaces,
                 self.gas_min,
@@ -455,8 +461,23 @@ class DMRGSolver:
         self._set_excited_state_options()
         nelec, spin2 = self._check_spin(nelec)
 
+        if self.n_states is not None and int(self.n_states) > 1:
+            # run() points the parameters at one root after another, and it would resume a checkpoint left
+            # by an earlier solve with the integrals of this one, which an orbital optimizer changes each
+            # time. So every state-averaged solve gets a copy of the parameters and files of its own.
+            self.dmrg.replace_parameters(self._fresh_root_parameters())
+            if self.verbose > 4:
+                self.dmrg.run(
+                    norb, nelec, spin2, n_states=self.n_states, fiedler=self.fiedler
+                )
+            else:
+                with pyscf.lib.capture_stdout() as stdout:
+                    self.dmrg.run(
+                        norb, nelec, spin2, n_states=self.n_states, fiedler=self.fiedler
+                    )
+
         # Always run DMRG if no file path is set
-        if not self.file_path:
+        elif not self.file_path:
             # make sure no chkpfile and result file is set
             self.parameters.erase("chkpfile", verbose=False)
             self.parameters.erase("resultfile", verbose=False)
@@ -542,9 +563,8 @@ class DMRGSolver:
                 unpack_2rdm_dense_chemist(r2, norb, is_relativistic=is_rel)
                 for _, r2 in root_pairs
             ]
-            weights = list(self.weights) if self.weights else [1.0 / len(root_pairs)] * len(root_pairs)
-            wsum = sum(weights) or 1.0
-            weights = [w / wsum for w in weights]
+            # the energy and the densities take their weights from one place
+            weights = self.dmrg._state_average_weights(len(root_pairs))
             self.root_energies = list(energy) if isinstance(energy, list) else [float(energy)]
             self.sa_rdm1, self.sa_rdm2 = self.dmrg.get_state_averaged_1_and_2rdms(norb)
             sa_energy = sum(w * e for w, e in zip(weights, self.root_energies))
@@ -602,6 +622,24 @@ class DMRGSolver:
         Not working yet, since the function in cpp interface is not working yet.
         """
         return self.dmrg.get_entropies()
+
+    def _fresh_root_parameters(self) -> ParametersWrapper:
+        """A copy of the parameters with every root's files in a new, empty folder.
+
+        The folder of the previous solve is removed if this object made it (a copy of the solver shares
+        the record, not the folder); the one made here stays, with the last solve's files.
+        """
+        if self._root_dir is not None and self._root_dir[0]() is self:
+            shutil.rmtree(self._root_dir[1], ignore_errors=True)
+        parent = os.path.abspath(self.file_path or os.getcwd())
+        os.makedirs(parent, exist_ok=True)
+        folder = tempfile.mkdtemp(prefix="roots-", dir=parent)
+        self._root_dir = (weakref.ref(self), folder)
+        parameters = self.parameters.copy()
+        parameters.set_checkpoint_path(os.path.join(folder, "checkpoint_gs.h5"))
+        parameters._excited_state_name = os.path.join(folder, "checkpoint_gsex0")
+        parameters.set_result_path(os.path.join(folder, "results_file.h5"))
+        return parameters
 
     def _check_file_path(self):
         """Check if file path is valid and check if checkpoint, result files are in that path."""
@@ -712,197 +750,37 @@ def gas_rotation_pairs(
     return pairs
 
 
-class DMRGSAGASSCF:
-    """State-averaged DMRG-SA-GASSCF macro-iteration orbital optimizer.
+class DMRGSAGASSCFRefusedError(NotImplementedError):
+    """DMRGSAGASSCF was asked to run."""
 
-    Supports N_GAS = 1..8 occupation bounds, state-averaged multi-root
-    optimization, non-redundant inter-GAS active-active rotations, and
-    state-averaged + root-resolved 1-RDM & 2-RDM extraction.
+
+DRIVER_REFUSAL = (
+    "DMRGSAGASSCF is refused: in the public aim branch its orbital optimiser went uphill and left the active "
+    "potential out of the inactive rows of its gradient, so do not use energies or orbitals it produced. "
+    "For (SA-)CASSCF use PySCF's optimiser with the DMRG solver: "
+    "mc = pyscf.mcscf.CASSCF(mf, ncas, nelecas); mc.fcisolver = DMRGSolver(mf.mol); mc.kernel()"
+)
+
+
+class DMRGSAGASSCF:
+    """Refused: kernel() raises DMRGSAGASSCFRefusedError.
+
+    This was a state-averaged DMRG-SA-GASSCF orbital optimiser.  In the public aim branch its GAS
+    restrictions were never applied, its step went uphill and its gradient was wrong for the inactive
+    orbitals: do not use energies or orbitals it produced.  For (SA-)CASSCF use PySCF's optimiser with the
+    DMRG solver::
+
+        mc = pyscf.mcscf.CASSCF(mf, ncas, nelecas); mc.fcisolver = DMRGSolver(mf.mol)
+        mc.fcisolver.n_states, mc.fcisolver.weights = 2, [0.5, 0.5]; mc.kernel()  # state average
+
+    As any CASSCF optimiser, PySCF's can stop at a saddle point when the starting orbitals are symmetric.
     """
 
-    def __init__(
-        self,
-        mf: Any,
-        gas_spaces: List[int],
-        gas_min: List[int],
-        gas_max: List[int],
-        n_elec_cas: int,
-        spin2: int = 0,
-        n_states: int = 1,
-        weights: Optional[List[float]] = None,
-        gas_mode: str = "subspace",
-        inter_gas_rotations: bool = True,
-        max_cycle_macro: int = 20,
-        conv_tol: float = 1e-7,
-        conv_tol_grad: float = 1e-4,
-        relativistic: bool = False,
-    ) -> None:
-        self.mf = mf
-        self.mol = mf.mol
-        self.gas_spaces = [int(x) for x in gas_spaces]
-        self.gas_min = [int(x) for x in gas_min]
-        self.gas_max = [int(x) for x in gas_max]
-        if not (1 <= len(self.gas_spaces) <= 8):
-            raise ValueError("N_GAS must be in 1..8")
-        self.ncas = sum(self.gas_spaces)
-        self.nelecas = int(n_elec_cas)
-        self.spin2 = int(spin2)
-        self.n_states = int(n_states)
-        if weights is None:
-            self.weights = [1.0 / self.n_states] * self.n_states
-        else:
-            w = [float(x) for x in weights]
-            wsum = sum(w)
-            self.weights = [x / wsum for x in w]
-        self.gas_mode = gas_mode
-        self.inter_gas_rotations = bool(inter_gas_rotations)
-        self.max_cycle_macro = int(max_cycle_macro)
-        self.conv_tol = float(conv_tol)
-        self.conv_tol_grad = float(conv_tol_grad)
-        self.relativistic = bool(relativistic)
+    def __init__(self, mf: Any, gas_spaces: List[int], *args: Any, **kwargs: Any) -> None:
+        refuse_gas_restriction(len(gas_spaces))
 
-        n_tot_elec = int(sum(self.mol.nelec)) if hasattr(self.mol, "nelec") else int(self.mol.tot_electrons())
-        self.ncore = (n_tot_elec - self.nelecas) if self.relativistic else ((n_tot_elec - self.nelecas) // 2)
-        self.mo_coeff = np.array(mf.mo_coeff, copy=True)
-        self.fcisolver = DMRGSolver(self.mol)
-        self.fcisolver.n_states = self.n_states if self.n_states > 1 else None
-        self.fcisolver.weights = list(self.weights)
-        self.fcisolver.parameters.set_gas_subspaces(
-            self.gas_spaces,
-            self.gas_min,
-            self.gas_max,
-            gas_mode=self.gas_mode,
-            inter_gas_rotations=self.inter_gas_rotations,
-        )
-        self.fcisolver.parameters.set_state_average(self.n_states, self.weights)
-        if self.relativistic:
-            self.fcisolver.parameters.set("symmetry", "u1dg")
-            self.fcisolver.parameters.set("COMPLEX", True)
-        self.e_tot = 0.0
-        self.e_states: List[float] = []
-        self.sa_rdm1: Optional[np.ndarray] = None
-        self.sa_rdm2: Optional[np.ndarray] = None
-        self.root_rdm1: List[np.ndarray] = []
-        self.root_rdm2: List[np.ndarray] = []
-        self.converged: bool = False
-        """True only when the macro-iterations met conv_tol and conv_tol_grad."""
-        self.n_macro_iterations: int = 0
-        self.energy_change: Optional[float] = None
-        """Change of the state-averaged energy in the last macro-iteration."""
-        self.gradient_norm: Optional[float] = None
-        """Norm of the orbital gradient of the last macro-iteration."""
-        self.mo_coeff_solved: Optional[np.ndarray] = None
-        """Orbitals the energies and RDMs of the last solve belong to."""
-
-    def non_redundant_rotations(self) -> List[Tuple[int, int]]:
-        n_mo = self.mo_coeff.shape[1]
-        return gas_rotation_pairs(
-            self.ncore, n_mo, self.gas_spaces, self.inter_gas_rotations
-        )
-
-    def _compute_generalized_fock_gradient(
-        self,
-        h1_mo: np.ndarray,
-        eri_mo: np.ndarray,
-        dm1_cas: np.ndarray,
-        dm2_cas: np.ndarray,
-    ) -> np.ndarray:
-        """Compute orbital gradient g_pq = 2 (F_pq - F_qp) masked to GAS pairs."""
-        n_mo = h1_mo.shape[0]
-        nc = self.ncore
-        na = self.ncas
-        occ_factor = 1.0 if self.relativistic else 2.0
-
-        dm1_full = np.zeros((n_mo, n_mo), dtype=dm1_cas.dtype)
-        for i in range(nc):
-            dm1_full[i, i] = occ_factor
-        dm1_full[nc : nc + na, nc : nc + na] = dm1_cas
-
-        fock = dm1_full @ h1_mo
-        # Core-core & core-active Coulomb/exchange + active-active 2-RDM contribution
-        if nc > 0:
-            j_core = np.einsum("pqkk->pq", eri_mo[:, :, :nc, :nc])
-            k_core = np.einsum("pkkq->pq", eri_mo[:, :nc, :nc, :])
-            v_core = occ_factor * j_core - (0.0 if self.relativistic else 1.0) * k_core
-            fock += dm1_full @ v_core
-        act = slice(nc, nc + na)
-        fock[act, :] += np.einsum("prst,qrst->pq", dm2_cas, eri_mo[:, act, act, act])
-
-        grad = 2.0 * (fock - fock.T.conj())
-        masked = np.zeros_like(grad)
-        for p, q in self.non_redundant_rotations():
-            masked[p, q] = grad[p, q]
-            masked[q, p] = grad[q, p]
-        return masked
-
-    def kernel(self) -> Tuple[float, List[float], np.ndarray, np.ndarray]:
-        """Run macro-iteration DMRG-SA-GASSCF orbital + MPS optimization."""
-        from pyscf import ao2mo
-
-        e_nuc = float(self.mol.energy_nuc())
-        h1_ao = self.mf.get_hcore()
-        e_prev = 0.0
-        for it in range(self.max_cycle_macro):
-            c_act = self.mo_coeff[:, self.ncore : self.ncore + self.ncas]
-            c_core = self.mo_coeff[:, : self.ncore]
-            h1_mo = self.mo_coeff.T.conj() @ h1_ao @ self.mo_coeff
-            eri_mo = ao2mo.kernel(self.mol, self.mo_coeff, compact=False).reshape(
-                (self.mo_coeff.shape[1],) * 4
-            )
-            dm_core_ao = (
-                (1.0 if self.relativistic else 2.0) * (c_core @ c_core.T.conj())
-                if self.ncore > 0
-                else np.zeros_like(h1_ao)
-            )
-            vj, vk = self.mf.get_jk(self.mol, dm_core_ao)
-            vhf_core = vj - (vk if self.relativistic else 0.5 * vk)
-            e_core = e_nuc + float(
-                np.real(np.einsum("ij,ji->", dm_core_ao, h1_ao + 0.5 * vhf_core))
-            )
-            h1_eff = c_act.T.conj() @ (h1_ao + vhf_core) @ c_act
-            eri_cas = eri_mo[
-                self.ncore : self.ncore + self.ncas,
-                self.ncore : self.ncore + self.ncas,
-                self.ncore : self.ncore + self.ncas,
-                self.ncore : self.ncore + self.ncas,
-            ]
-
-            e_sa, dm2_sa = self.fcisolver.kernel(
-                h1_eff, eri_cas, self.ncas, self.nelecas, ecore=e_core
-            )
-            self.mo_coeff_solved = np.array(self.mo_coeff, copy=True)
-            self.n_macro_iterations = it + 1
-            self.e_tot = float(np.real(e_sa))
-            self.e_states = list(self.fcisolver.root_energies)
-            self.root_rdm1 = list(self.fcisolver.root_rdm1)
-            self.root_rdm2 = list(self.fcisolver.root_rdm2)
-            dm1_sa = (
-                self.fcisolver.sa_rdm1
-                if self.fcisolver.sa_rdm1 is not None
-                else self.fcisolver.make_rdm1(dm2_sa, self.ncas, self.nelecas)
-            )
-            self.sa_rdm1 = dm1_sa
-            self.sa_rdm2 = dm2_sa
-
-            grad = self._compute_generalized_fock_gradient(
-                h1_mo, eri_mo, dm1_sa, dm2_sa
-            )
-            gnorm = float(np.linalg.norm(grad))
-            self.gradient_norm = gnorm
-            self.energy_change = abs(self.e_tot - e_prev) if it > 0 else None
-            if it > 0 and abs(self.e_tot - e_prev) < self.conv_tol and gnorm < self.conv_tol_grad:
-                self.converged = True
-                break
-            self.converged = False
-            e_prev = self.e_tot
-
-            # Damped anti-Hermitian orbital update including inter-GAS rotations
-            kappa = -0.25 * grad
-            kappa = 0.5 * (kappa - kappa.T.conj())
-            u_rot = scipy.linalg.expm(kappa)
-            self.mo_coeff = self.mo_coeff @ u_rot
-
-        return self.e_tot, self.e_states, self.sa_rdm1, self.sa_rdm2
+    def kernel(self) -> None:
+        raise DMRGSAGASSCFRefusedError(DRIVER_REFUSAL)
 
 
 def prebo_species_rotation_pairs(
@@ -931,13 +809,14 @@ def prebo_species_rotation_pairs(
 
 
 class PreBODMRGSAGASSCF:
-    """Multi-Component x SA-GASSCF (PreBO-DMRG-SA-GASSCF) orbital optimizer.
+    """Configuration and bookkeeping for state-averaged PreBO-DMRG orbital optimisation.
 
     Supports arbitrary combinations of electrons (e-), protons (H+),
-    deuterons (D+), tritons (T+), positrons (e+), and muons (mu-) with
-    per-species N_GAS = 1..8 occupation bounds, state-averaged multi-root
-    per-species orbital rotations, intra-species 1/2-RDMs, and inter-species
-    pair 2-RDMs Gamma^{e alpha}_{pq,rs}.
+    deuterons (D+), tritons (T+), positrons (e+), and muons (mu-), one
+    orbital subspace per species (more are refused, the DMRG sweeps apply no
+    occupation restrictions), state-averaged intra-species 1/2-RDMs and
+    inter-species pair 2-RDMs Gamma^{e alpha}_{pq,rs}.  There is no
+    optimisation loop here: the caller computes energies and gradients.
     """
 
     def __init__(
@@ -1055,7 +934,11 @@ class PreBODMRGSAGASSCF:
         species_gradients: List[np.ndarray],
         step_scale: float = -0.25,
     ) -> List[np.ndarray]:
-        """Apply damped anti-Hermitian orbital rotations per species honoring GAS masks."""
+        """Rotate each species' orbitals, C <- C exp(K) with K[p, q] = step_scale * g[p, q] = -K[q, p].
+
+        With g[p, q] = dE/dx for C exp(x (|p><q| - |q><p|)) a negative step_scale goes downhill.  The
+        energy is not evaluated and nothing checks that it falls.
+        """
         import scipy.linalg
 
         masks = self.non_redundant_rotations()

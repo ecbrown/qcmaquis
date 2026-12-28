@@ -445,11 +445,11 @@ def export_prebo_sa_gasscf_to_aimh5(
     *,
     sa_rdm1: Sequence[np.ndarray],
     sa_ea_2rdm: Optional[Dict[int, np.ndarray]] = None,
-    title: str = "QCMaquis PreBO-DMRG-SA-GASSCF AIM HDF5",
+    title: str = "QCMaquis PreBO-DMRG AIM HDF5",
     coordinate_frame: str = "body_frame",
     rdm_norm: str = "PARTICLE_COUNTING",
 ) -> Path:
-    """Export PreBO-DMRG-SA-GASSCF species natural orbitals/1-RDMs and ea_2rdm into V110 HDF5."""
+    """Export PreBO-DMRG species natural orbitals/1-RDMs and ea_2rdm into V110 HDF5."""
     return write_aim_h5_prebo(
         path,
         species=prebo_species_payload(species_specs, sa_rdm1, sa_ea_2rdm),

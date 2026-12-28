@@ -157,6 +157,17 @@ void resolve_basis_types_and_lxyz(
   }
 }
 
+// No state of QCMaquis is GAS restricted, so none may be labelled as one.
+bool refuse_gas_label(const std::string& gas_spec_text, std::string* err_out) {
+  if (gas_spec_text.empty()) return false;
+  if (err_out) {
+    *err_out =
+        "GAS labels are refused: QCMaquis applies no GAS restriction, so the "
+        "state written here is not restricted";
+  }
+  return true;
+}
+
 bool write_text_file(
     const std::string& path, const std::string& content, std::string* err_out
 ) {
@@ -324,6 +335,7 @@ bool write_aim_wfx_1c(
     if (err_out) *err_out = "Invalid geometry, basis, or MO count for 1c WFX";
     return false;
   }
+  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   std::vector<int32_t> keith_t, lxyz;
   resolve_basis_types_and_lxyz(
       basis.n_prims, basis.keith_type, basis.lxyz, keith_t, lxyz
@@ -415,10 +427,6 @@ bool write_aim_wfx_1c(
     }
     os << "</Active 2-RDMs>\n";
   }
-  if (!wfn.gas_spec_text.empty()) {
-    os << "<GAS Subspace Specification>\n" << wfn.gas_spec_text
-       << "\n</GAS Subspace Specification>\n";
-  }
   os << "<End of WFX File>\n";
   return write_text_file(path, os.str(), err_out);
 }
@@ -432,6 +440,7 @@ bool write_aim_wfx_4c(
     if (err_out) *err_out = "Invalid 4c geometry, basis, or spinor count";
     return false;
   }
+  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   std::vector<int32_t> l_keith, l_lxyz;
   resolve_basis_types_and_lxyz(
       basis.n_prims, basis.keith_type, basis.lxyz, l_keith, l_lxyz
@@ -544,10 +553,6 @@ bool write_aim_wfx_4c(
   }
   os << "</Quaternion Kramers Spinor Basis>\n";
 
-  if (!wfn.gas_spec_text.empty()) {
-    os << "<GAS Subspace Specification>\n" << wfn.gas_spec_text
-       << "\n</GAS Subspace Specification>\n";
-  }
   if (!wfn.state_ensemble_text.empty()) {
     os << "<State Ensemble Metadata>\n" << wfn.state_ensemble_text
        << "\n</State Ensemble Metadata>\n";
@@ -595,6 +600,7 @@ bool write_aim_wfx_prebo(
     if (err_out) *err_out = "PreBO WFX requires at least one quantum species";
     return false;
   }
+  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   std::ostringstream os;
   if (wfn.has_electronic) {
     // Emit electronic header + basis + orbitals before <Non-BO Quantum Species>

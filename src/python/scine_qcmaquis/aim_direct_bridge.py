@@ -197,7 +197,7 @@ class DirectAimBridge:
         n_sp_orb: int,
         gamma_ea: Any,
     ) -> int:
-        """Attach PreBO-DMRG-SA-GASSCF electron-species pair 2-RDM via aim_mc_state_set_species_ea_2rdm."""
+        """Attach PreBO-DMRG electron-species pair 2-RDM via aim_mc_state_set_species_ea_2rdm."""
         import numpy as np
 
         arr = np.ascontiguousarray(gamma_ea, dtype=np.float64).ravel()

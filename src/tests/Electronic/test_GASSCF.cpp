@@ -17,6 +17,11 @@
 #include "dmrg/models/lattice/lattice.h"
 #include "dmrg/models/model.h"
 #include "dmrg/mp_tensors/mps_sectors.h"
+#include "maquis_cinterface.h"
+#ifdef QCMAQUIS_ENABLE_AIM_WFX
+#include <fstream>
+#include "dmrg/utils/aim_wfx_export.hpp"
+#endif
 
 BOOST_FIXTURE_TEST_CASE(TestGASSCFConstraintsAndRotations, GASSCFFixture) {
   // Verify N_GAS = 8 parsing and boundary sector filtering
@@ -285,3 +290,45 @@ BOOST_AUTO_TEST_CASE(TestUnpack2RdmFromMeasuredRepresentatives) {
     check_unpack(psi, 4, 6);
   }
 }
+
+// The sweeps do not apply occupation restrictions, so more than one GAS subspace is refused, by name.
+BOOST_AUTO_TEST_CASE(TestMoreThanOneGasSubspaceIsRefused) {
+  const auto refusal = [](const std::runtime_error& e) { return std::string(e.what()) == maquis::gas::kGasRefusal; };
+  DmrgParameters parms;
+  maquis::gas::refuse_gas_restrictions(parms);
+  parms.set("n_gas", 1);
+  maquis::gas::refuse_gas_restrictions(parms);
+  parms.set("n_gas", 2);
+  BOOST_CHECK_EXCEPTION(maquis::gas::refuse_gas_restrictions(parms), std::runtime_error, refusal);
+
+  DmrgParameters prebo;
+  prebo.set("PreBO_GAS_n_gas", "1,1");
+  maquis::gas::refuse_gas_restrictions(prebo);
+  prebo.set("PreBO_GAS_n_gas", "1,2");
+  BOOST_CHECK_EXCEPTION(maquis::gas::refuse_gas_restrictions(prebo), std::runtime_error, refusal);
+
+  const int spaces[] = {2, 2}, gas_min[] = {3, 0}, gas_max[] = {4, 4}, n_gas[] = {2};
+  BOOST_CHECK_EXCEPTION(qcmaquis_interface_set_gas(2, spaces, gas_min, gas_max, true), std::runtime_error, refusal);
+  BOOST_CHECK_EXCEPTION(qcmaquis_interface_set_prebo_gas(1, n_gas, "2,2", "3,0", "4,4", "e-", true),
+                        std::runtime_error, refusal);
+}
+
+#ifdef QCMAQUIS_ENABLE_AIM_WFX
+// No state is GAS restricted, so the C++ exporters refuse to label one, before writing anything.
+BOOST_AUTO_TEST_CASE(TestExportersRefuseGasLabels) {
+  namespace aim = maquis::aim_export;
+  const aim::AimGeometry geom{};
+  const aim::AimPrimitiveBasis basis{};
+  aim::AimScalarWavefunction scalar{};
+  aim::AimSpinor4cWavefunction spinor{};
+  aim::AimPreBOWavefunction prebo{};
+  scalar.gas_spec_text = spinor.gas_spec_text = prebo.gas_spec_text = "2 2";
+  const std::string path = "gas_refused.wfx";
+  std::string err1, err2, err3;
+  BOOST_CHECK(!aim::write_aim_wfx_1c(path, geom, basis, scalar, &err1));
+  BOOST_CHECK(!aim::write_aim_wfx_4c(path, geom, basis, spinor, &err2));
+  BOOST_CHECK(!aim::write_aim_wfx_prebo(path, prebo, &err3));
+  for (const auto& err : {err1, err2, err3}) BOOST_CHECK(err.find("GAS labels are refused") != std::string::npos);
+  BOOST_CHECK(!std::ifstream(path).good());
+}
+#endif

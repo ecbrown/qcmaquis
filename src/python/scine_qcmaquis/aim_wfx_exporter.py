@@ -318,6 +318,17 @@ def native_energy_terms_wfx_text(manifest: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _refuse_gas_label(gas_spec_text: Optional[str]) -> None:
+    """No state of QCMaquis is GAS restricted, so none may be labelled as one."""
+    if gas_spec_text:
+        from .parameters_wrapper import GASRestrictionError
+
+        raise GASRestrictionError(
+            "GAS labels are refused: QCMaquis applies no GAS restriction, so the state written here "
+            "is not restricted"
+        )
+
+
 def write_aim_wfx_1c(
     path: str | Path,
     *,
@@ -358,6 +369,7 @@ def write_aim_wfx_1c(
     term by term with its own evaluation, so it is written only when its total is the
     exported energy.
     """
+    _refuse_gas_label(gas_spec_text)
     out_p = Path(path)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     lxyz_arr = np.asarray(prim_lxyz, dtype=np.int32).reshape(-1, 3)
@@ -446,8 +458,6 @@ def write_aim_wfx_1c(
         chunks.append("</Active 2-RDMs>\n")
     if rdm_archive_text:
         chunks.append(rdm_archive_text)
-    if gas_spec_text:
-        chunks.append(f"<GAS Subspace Specification>\n{gas_spec_text}\n</GAS Subspace Specification>\n")
     if export_evidence_json:
         if "<" in export_evidence_json or "\n" in export_evidence_json:
             raise ValueError("the evidence record must be one line of JSON without angle brackets")
@@ -485,6 +495,7 @@ def write_aim_wfx_4c(
     gas_spec_text: Optional[str] = None,
 ) -> Path:
     """Write a canonical PGA-WFX-2.0 relativistic 4c Kramers spinor WFX file."""
+    _refuse_gas_label(gas_spec_text)
     out_p = Path(path)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     l_lxyz = np.asarray(large_lxyz, dtype=np.int32).reshape(-1, 3)
@@ -555,8 +566,6 @@ def write_aim_wfx_4c(
             chunks.append("</Small Spinor AlphaRe AlphaIm BetaRe BetaIm>\n")
     chunks.append("</Quaternion Kramers Spinor Basis>\n")
 
-    if gas_spec_text:
-        chunks.append(f"<GAS Subspace Specification>\n{gas_spec_text}\n</GAS Subspace Specification>\n")
     if kramers_1rdms:
         chunks.append("<Kramers State Specific Spinor 1-RDMs>\n")
         for st1, kind, re_m, im_m in kramers_1rdms:
@@ -728,11 +737,11 @@ def export_prebo_sa_gasscf_to_wfx(
     *,
     sa_rdm1: Sequence[np.ndarray],
     sa_ea_2rdm: Optional[Dict[int, np.ndarray]] = None,
-    title: str = "QCMaquis PreBO-DMRG-SA-GASSCF AIM-WFX-3.0",
+    title: str = "QCMaquis PreBO-DMRG AIM-WFX-3.0",
     coordinate_frame: str = "body_frame",
     rdm_norm: str = "PARTICLE_COUNTING",
 ) -> Path:
-    """Export PreBO-DMRG-SA-GASSCF species natural orbitals/1-RDMs and Gamma^{e alpha}."""
+    """Export PreBO-DMRG species natural orbitals/1-RDMs and Gamma^{e alpha}."""
     return write_aim_wfx_prebo(
         path,
         species=prebo_species_payload(species_specs, sa_rdm1, sa_ea_2rdm),

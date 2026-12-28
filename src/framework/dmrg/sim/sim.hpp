@@ -18,6 +18,7 @@
 #include "dmrg/block_matrix/symmetry/gsl_coupling.h"
 #include "dmrg/block_matrix/symmetry/symmetry_traits.h"
 #include "dmrg/models/generate_mpo.hpp"
+#include "dmrg/models/MolecularHamiltonians/gas_constraints.hpp"
 #include "dmrg/models/lattice/lattice.h"
 #include "dmrg/models/measurements.h"
 #include "dmrg/models/model.h"
@@ -114,6 +115,9 @@ sim<Matrix, SymmGroup>::sim(DmrgParameters& parms_)
   }
   // TODO(Kalman): This currently does not work for PreBO and Vibrational
   // sim_detail::print_important_parameters<SymmGroup>(parms);
+
+  // The sweeps apply no GAS occupation restrictions (checkpoint parameters included)
+  maquis::gas::refuse_gas_restrictions(parms);
 
   // Initialise Wigner cache for SU2
   if (hasSU2) {

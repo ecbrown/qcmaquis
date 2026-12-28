@@ -7,6 +7,22 @@ from _dmrg import DmrgParameters
 # pylint: enable=import-error
 
 
+class GASRestrictionError(NotImplementedError):
+    """A GAS occupation restriction was asked for, which QCMaquis does not apply."""
+
+
+GAS_REFUSAL = (
+    "GAS occupation restrictions are refused: the sweeps do not apply them, so a run with more than one "
+    "GAS subspace gave the result of the unrestricted active space. Use one subspace."
+)
+
+
+def refuse_gas_restriction(n_gas: int) -> None:
+    """Raise GASRestrictionError for more than one GAS subspace."""
+    if n_gas > 1:
+        raise GASRestrictionError(GAS_REFUSAL)
+
+
 class ExcitedStates(Enum):
     """Store excited state methods.
 
@@ -413,13 +429,18 @@ class ParametersWrapper:
         gas_mode: str = "subspace",
         inter_gas_rotations: bool = True,
     ):
-        """Configure N_GAS = 1..8 Generalized Active Space occupation bounds."""
+        """Configure the GAS subspace of the active space.
+
+        Only one subspace is accepted: the sweeps apply no occupation restrictions, so more than one
+        raises GASRestrictionError.
+        """
         spaces = [int(x) for x in gas_spaces]
         gmin = [int(x) for x in gas_min]
         gmax = [int(x) for x in gas_max]
         n_gas = len(spaces)
         if n_gas < 1 or n_gas > 8:
             raise ValueError(f"N_GAS must be in [1, 8], got {n_gas}")
+        refuse_gas_restriction(n_gas)
         if len(gmin) != n_gas or len(gmax) != n_gas:
             raise ValueError("gas_min and gas_max lengths must match gas_spaces")
         if gas_mode not in ("subspace", "cumulative"):
@@ -490,7 +511,10 @@ class ParametersWrapper:
         gas_mode: str = "subspace",
         inter_gas_rotations: bool = True,
     ):
-        """Configure per-species N_GAS = 1..8 GAS constraints for PreBO-DMRG-SA-GASSCF."""
+        """Configure the GAS subspace of each species for PreBO-DMRG.
+
+        Only one subspace per species is accepted: more raises GASRestrictionError.
+        """
         n_sp = len(species_gas_spaces)
         if not (n_sp == len(species_gas_min) == len(species_gas_max) >= 1):
             raise ValueError("Per-species GAS lists must share identical non-empty length")
@@ -509,6 +533,7 @@ class ParametersWrapper:
             ng = len(sp_i)
             if ng < 1 or ng > 8:
                 raise ValueError(f"Species {s_idx}: N_GAS must be in [1, 8], got {ng}")
+            refuse_gas_restriction(ng)
             if len(lo_i) != ng or len(hi_i) != ng:
                 raise ValueError(f"Species {s_idx}: min/max length must equal N_GAS")
             for g, (ns, lo, hi) in enumerate(zip(sp_i, lo_i, hi_i)):
@@ -704,6 +729,16 @@ class ParametersWrapper:
             del self._parameter_dict[parameter_name]
 
         self._parameters.erase(parameter_name)
+
+    def copy(self) -> "ParametersWrapper":
+        """A wrapper with the same settings that can be changed without changing this one."""
+        other = ParametersWrapper(set_defaults=False)
+        for name, value in self._parameter_dict.items():
+            other.set(name, value, verbose=False)
+        for name in self.__slots__:
+            if name not in ("_parameters", "_parameter_dict") and hasattr(self, name):
+                setattr(other, name, getattr(self, name))
+        return other
 
     def get_parameters(self) -> DmrgParameters:
         """Get DmrgParameters  object.

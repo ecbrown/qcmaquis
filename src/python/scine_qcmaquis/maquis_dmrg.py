@@ -224,7 +224,7 @@ class QCMaquis:
         gas_mode: str = "subspace",
         inter_gas_rotations: bool = True,
     ):
-        """Configure N_GAS = 1..8 GAS occupation restrictions."""
+        """Configure the GAS subspace; more than one is refused (GASRestrictionError)."""
         self._parameters.set_gas_subspaces(
             gas_spaces,
             gas_min,
@@ -249,6 +249,17 @@ class QCMaquis:
             return list(self._root_rdms)
         return [self.get_1_and_2rdms()]
 
+    def _state_average_weights(self, n_roots: int) -> List[float]:
+        """Normalised weights of the roots: those in the parameters (where the PySCF solver sets them),
+        else those of set_state_average, else equal ones."""
+        raw = str(self._parameters.get_parameters_dict().get("sa_weights") or "")
+        weights = [float(w) for w in raw.split(",") if w.strip()]
+        if not weights:
+            weights = list(self._sa_weights) if len(self._sa_weights) == n_roots else [1.0] * n_roots
+        if len(weights) != n_roots or sum(weights) <= 0.0:
+            raise ValueError("%d state-average weights for %d roots" % (len(weights), n_roots))
+        return [w / sum(weights) for w in weights]
+
     def get_state_averaged_1_and_2rdms(
         self, n_orb: Optional[int] = None
     ) -> Tuple[np.ndarray, np.ndarray]:
@@ -257,11 +268,7 @@ class QCMaquis:
         sym = str(self._parameters.get("symmetry") or "")
         is_rel = sym == "u1dg"
         root_pairs = self.get_root_rdms()
-        weights = list(self._sa_weights)
-        if len(weights) != len(root_pairs):
-            weights = [1.0 / len(root_pairs)] * len(root_pairs)
-        wsum = sum(weights) or 1.0
-        weights = [w / wsum for w in weights]
+        weights = self._state_average_weights(len(root_pairs))
         dtype = np.complex128 if is_rel else np.float64
         sa1 = np.zeros((norb, norb), dtype=dtype)
         sa2 = np.zeros((norb, norb, norb, norb), dtype=dtype)

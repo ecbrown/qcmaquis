@@ -644,6 +644,7 @@ void qcmaquis_interface_set_gas(
         "qcmaquis_interface_set_gas: invalid GAS subspace arguments"
     );
   }
+  if (n_gas > 1) throw std::runtime_error(maquis::gas::kGasRefusal);
   parms.set("n_gas", n_gas);
   parms.set("gas_spaces", format_csv_ints(gas_spaces, n_gas));
   parms.set("gas_min", format_csv_ints(gas_min, n_gas));
@@ -734,6 +735,7 @@ void qcmaquis_interface_set_prebo_gas(
           "qcmaquis_interface_set_prebo_gas: per-species N_GAS must be in [1, 8]"
       );
     }
+    if (gas_n_gas[s] > 1) throw std::runtime_error(maquis::gas::kGasRefusal);
   }
   parms.set("PreBO_GAS_n_gas", format_csv_ints(gas_n_gas, n_species));
   parms.set("PreBO_GAS_spaces", std::string(gas_spaces_semicolon));

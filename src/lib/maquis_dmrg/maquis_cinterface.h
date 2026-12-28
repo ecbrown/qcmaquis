@@ -154,7 +154,7 @@ void qcmaquis_interface_get_fock_contracted_4rdm(
     int compressMPS = 0
 );
 
-// DMRG-SA-GASSCF (N_GAS = 1..8) configuration & state-averaged RDM helpers
+// GAS subspace (one; more are refused) and state-averaged RDM helpers
 void qcmaquis_interface_set_gas(
     int n_gas, const int* gas_spaces, const int* gas_min, const int* gas_max,
     bool inter_gas_rotations
@@ -167,7 +167,7 @@ void qcmaquis_interface_get_sa_2rdm(
     int n_states, const V* weights, int n_orb, V* rdm2_out
 );
 
-// PreBO-DMRG-SA-GASSCF per-species N_GAS = 1..8 & inter-species pair 2-RDM helpers
+// PreBO GAS subspace per species (one; more are refused) and inter-species pair 2-RDM helpers
 void qcmaquis_interface_set_prebo_gas(
     int n_species, const int* gas_n_gas, const char* gas_spaces_semicolon,
     const char* gas_min_semicolon, const char* gas_max_semicolon,

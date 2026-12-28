@@ -1916,7 +1916,7 @@ contains
 
    end subroutine qcmaquis_interface_deinit
 
-   !> Configure GAS subspace occupation restrictions (N_GAS = 1..8)
+   !> Configure the GAS subspace of the active space (one; occupation restrictions are refused)
    subroutine qcmaquis_interface_set_gas(ngas, gspaces, gmin, gmax, inter_rot)
       interface
          subroutine qcmaquis_interface_set_gas_C(ngas, gspaces, gmin, gmax, inter_rot) &
@@ -1933,7 +1933,9 @@ contains
       integer(c_int), dimension(8) :: gs_c, gmin_c, gmax_c
       integer :: i
 
-      if (ngas < 1 .or. ngas > 8) stop "qcmaquis_interface_set_gas: ngas must be 1..8"
+      if (ngas < 1) stop "qcmaquis_interface_set_gas: ngas must be 1"
+      ! The sweeps do not apply occupation restrictions: more than one subspace gave the unrestricted result.
+      if (ngas > 1) stop "qcmaquis_interface_set_gas: GAS occupation restrictions are refused, use one subspace"
       dmrg_gas%n_gas = ngas
       dmrg_gas%inter_gas_rot = inter_rot
       gs_c = 0; gmin_c = 0; gmax_c = 0

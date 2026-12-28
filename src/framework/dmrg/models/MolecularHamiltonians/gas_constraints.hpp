@@ -100,6 +100,32 @@ struct GasConfig {
   }
 };
 
+inline std::vector<int> parse_int_list(const std::string& raw);
+
+/** @brief What a run with more than one GAS subspace is told. */
+inline constexpr const char* kGasRefusal =
+    "GAS occupation restrictions are refused: the sweeps do not apply them, so a "
+    "run with more than one GAS subspace gave the result of the unrestricted "
+    "active space. Use one subspace.";
+
+/**
+ * @brief Refuse occupation restrictions that the sweeps do not apply.
+ *
+ * The bounds only filter the sectors of the starting MPS; the sweeps open every
+ * sector again.  More than one subspace, for the electrons (n_gas) or for any
+ * PreBO species (PreBO_GAS_n_gas), is therefore refused before a calculation.
+ */
+inline void refuse_gas_restrictions(const BaseParameters& parms) {
+  if (parms.is_set("n_gas") && parms["n_gas"].template as<int>() > 1) {
+    throw std::runtime_error(kGasRefusal);
+  }
+  if (parms.is_set("PreBO_GAS_n_gas")) {
+    for (const int n_gas : parse_int_list(parms["PreBO_GAS_n_gas"].str())) {
+      if (n_gas > 1) throw std::runtime_error(kGasRefusal);
+    }
+  }
+}
+
 inline std::vector<int> parse_int_list(const std::string& raw) {
   std::vector<int> out;
   if (raw.empty()) return out;

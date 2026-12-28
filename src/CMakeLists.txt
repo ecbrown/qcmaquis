@@ -681,7 +681,8 @@ if(QCMAQUIS_TESTS)
     set(_qcm_aim_python_tests
         test_aim_rdm_unpack.py test_aim_rdm_checks.py test_aim_operator_guard.py
         test_aim_export_state.py test_aim_export_refusals.py test_aim_run_evidence.py
-        test_aim_export_dmrg.py test_aim_export_run.py test_aim_rdm_catalog_lifecycle.py)
+        test_aim_export_dmrg.py test_aim_export_run.py test_aim_rdm_catalog_lifecycle.py
+        test_aim_pyscf_solver.py test_gasscf_driver.py)
     list(TRANSFORM _qcm_aim_python_tests PREPEND
          ${CMAKE_CURRENT_SOURCE_DIR}/python/scine_qcmaquis/tests/)
     add_test(NAME python_aim_export
