@@ -331,11 +331,11 @@ bool write_aim_wfx_1c(
     const AimPrimitiveBasis& basis, const AimScalarWavefunction& wfn,
     std::string* err_out
 ) {
+  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   if (geom.n_atoms < 1 || basis.n_prims < 1 || wfn.n_mo < 1) {
     if (err_out) *err_out = "Invalid geometry, basis, or MO count for 1c WFX";
     return false;
   }
-  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   std::vector<int32_t> keith_t, lxyz;
   resolve_basis_types_and_lxyz(
       basis.n_prims, basis.keith_type, basis.lxyz, keith_t, lxyz
@@ -436,11 +436,11 @@ bool write_aim_wfx_4c(
     const AimPrimitiveBasis& basis, const AimSpinor4cWavefunction& wfn,
     std::string* err_out
 ) {
+  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   if (geom.n_atoms < 1 || basis.n_prims < 1 || wfn.n_spinors < 1) {
     if (err_out) *err_out = "Invalid 4c geometry, basis, or spinor count";
     return false;
   }
-  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   std::vector<int32_t> l_keith, l_lxyz;
   resolve_basis_types_and_lxyz(
       basis.n_prims, basis.keith_type, basis.lxyz, l_keith, l_lxyz
@@ -596,11 +596,11 @@ bool write_aim_wfx_prebo(
     const std::string& path, const AimPreBOWavefunction& wfn,
     std::string* err_out
 ) {
+  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   if (wfn.species.empty()) {
     if (err_out) *err_out = "PreBO WFX requires at least one quantum species";
     return false;
   }
-  if (refuse_gas_label(wfn.gas_spec_text, err_out)) return false;
   std::ostringstream os;
   if (wfn.has_electronic) {
     // Emit electronic header + basis + orbitals before <Non-BO Quantum Species>
